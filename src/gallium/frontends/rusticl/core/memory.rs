@@ -34,6 +34,7 @@ use std::cmp;
 use std::collections::btree_map::Entry;
 use std::collections::HashMap;
 use std::convert::TryInto;
+use std::ffi::c_int;
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::mem;
@@ -633,6 +634,7 @@ pub struct MemBase {
     pub props: MultiValProperties<cl_mem_properties>,
     pub cbs: Mutex<Vec<MemCB>>,
     pub gl_obj: Option<GLObject>,
+    pub imported: bool,
     alloc: Allocation,
 }
 
@@ -818,6 +820,7 @@ impl MemBase {
         size: usize,
         mut host_ptr: *mut c_void,
         props: MultiValProperties<cl_mem_properties>,
+        handle: Option<c_int>,
     ) -> CLResult<Arc<Buffer>> {
         let bda = props.get(CL_MEM_DEVICE_PRIVATE_ADDRESS_EXT.into()) == Some(&[CL_TRUE.into()]);
 
@@ -840,6 +843,9 @@ impl MemBase {
             // SAFETY: svm_ptr is the base of the allocation host_ptr points into.
             let offset = unsafe { host_ptr.byte_offset_from(svm_ptr) } as usize;
             Allocation::new_svm(Arc::clone(svm_alloc), offset)
+        } else if let Some(handle) = handle {
+            let buffer = context.import_dma_buf_buffer(handle, size)?;
+            Allocation::new(buffer, 0, ptr::null_mut())
         } else {
             let res_type = if bit_check(flags, CL_MEM_ALLOC_HOST_PTR) {
                 ResourceType::Staging
@@ -898,6 +904,7 @@ impl MemBase {
                 props: props,
                 gl_obj: None,
                 cbs: Mutex::new(Vec::new()),
+                imported: handle.is_some(),
                 alloc: alloc,
             },
             address: addresses,
@@ -935,6 +942,7 @@ impl MemBase {
                 props: MultiValProperties::default(),
                 gl_obj: None,
                 cbs: Mutex::new(Vec::new()),
+                imported: parent.imported,
                 alloc: Allocation::new_sub(Mem::Buffer(parent), offset),
             },
             address: address,
@@ -951,6 +959,7 @@ impl MemBase {
         image_elem_size: u8,
         mut host_ptr: *mut c_void,
         props: MultiValProperties<cl_mem_properties>,
+        handle: Option<c_int>,
     ) -> CLResult<Arc<Image>> {
         // we have to sanitize the image_desc a little for internal use
         let api_image_desc = image_desc;
@@ -976,6 +985,9 @@ impl MemBase {
 
         let alloc = if let Some(parent) = parent {
             Allocation::new_sub(parent, 0)
+        } else if let Some(handle) = handle {
+            let image = context.import_dma_buf_image(handle, &image_desc, image_format)?;
+            Allocation::new(image, 0, ptr::null_mut())
         } else {
             let mut texture = context.create_texture(
                 &image_desc,
@@ -1016,6 +1028,7 @@ impl MemBase {
                 props: props,
                 gl_obj: None,
                 cbs: Mutex::new(Vec::new()),
+                imported: handle.is_some(),
                 alloc: alloc,
             },
             image_format: *image_format,
@@ -1119,6 +1132,9 @@ impl MemBase {
                 shadow_map: shadow_map,
             }),
             cbs: Mutex::new(Vec::new()),
+            // We set this to false for GL imported resources, because they have different API
+            // semantics.
+            imported: false,
             alloc: Allocation::new(texture, gl_mem_props.offset as usize, ptr::null_mut()),
         };
 
