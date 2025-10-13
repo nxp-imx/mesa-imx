@@ -76,6 +76,7 @@ foreach d : [[with_gallium_kmsro, [
                'imx-drm',
                'imx-dcss',
                'imx-lcdif',
+               'imx95-dpu',
                'ingenic-drm',
                'kirin',
                'komeda',
