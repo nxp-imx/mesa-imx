@@ -1100,7 +1100,7 @@ panfrost_resource_create_with_modifier(struct pipe_screen *screen,
 
    panfrost_resource_setup(screen, so, modifier, template->format, plane_idx);
 
-   if (dev->ro && (template->bind & PIPE_BIND_SCANOUT)) {
+   if (dev->ro && !drm_is_afbc(so->modifier) && (template->bind & PIPE_BIND_SCANOUT)) {
       struct winsys_handle handle;
 
       /* Block-based texture formats are only used for texture
