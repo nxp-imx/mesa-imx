@@ -1329,7 +1329,7 @@ get_back_bo(struct dri2_egl_surface *dri2_surf,
    if (dri2_surf->back == NULL)
       return -1;
 
-   use_flags = __DRI_IMAGE_USE_SHARE | __DRI_IMAGE_USE_BACKBUFFER;
+   use_flags = __DRI_IMAGE_USE_SHARE | __DRI_IMAGE_USE_BACKBUFFER | __DRI_IMAGE_USE_SCANOUT;
 
    if (dri2_surf->base.ProtectedContent) {
       /* Protected buffers can't be read from another GPU */
