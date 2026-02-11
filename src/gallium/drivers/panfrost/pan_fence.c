@@ -129,3 +129,37 @@ panfrost_fence_create(struct panfrost_context *ctx)
 
    return f;
 }
+
+struct pipe_fence_handle *
+panfrost_semaphore_create(struct pipe_screen *pscreen)
+{
+   struct panfrost_screen *screen = pan_screen(pscreen);
+   struct panfrost_device *dev = &screen->dev;
+   int fd = -1;
+   uint32_t syncobj = 0;
+   int ret;
+
+   /* Create a new syncobj for the semaphore */
+   ret = drmSyncobjCreate(panfrost_device_fd(dev), 0, &syncobj);
+   if (ret) {
+      mesa_loge("failed to create syncobj for semaphore\n");
+      return NULL;
+   }
+
+   /* Export it to a sync file */
+   ret = drmSyncobjExportSyncFile(panfrost_device_fd(dev), syncobj, &fd);
+   if (ret || fd == -1) {
+      mesa_loge("failed to export syncobj to sync file\n");
+      drmSyncobjDestroy(panfrost_device_fd(dev), syncobj);
+      return NULL;
+   }
+
+   /* Import the sync file as a fence */
+   struct pipe_fence_handle *fence =
+      panfrost_fence_from_fd(NULL, fd, PIPE_FD_TYPE_NATIVE_SYNC);
+
+   close(fd);
+   drmSyncobjDestroy(panfrost_device_fd(dev), syncobj);
+
+   return fence;
+}
