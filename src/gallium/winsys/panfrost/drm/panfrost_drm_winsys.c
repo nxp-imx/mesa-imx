@@ -23,6 +23,8 @@
  */
 
 #include <errno.h>
+#include <linux/dma-heap.h>
+#include <sys/ioctl.h>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -46,6 +48,10 @@ panfrost_create_kms_dumb_buffer_for_resource(struct pipe_resource *rsc,
    /* Find the smallest width alignment that gives us a 64byte aligned stride */
    unsigned blk_sz = util_format_get_blocksize(rsc->format);
    struct renderonly_scanout *scanout = NULL;
+   int dma_heap_fd = -1;
+   int dmabuf_fd = -1;
+   uint32_t gem_handle = 0;
+   struct drm_gem_close gem_close = {0};
 
    assert(blk_sz);
 
@@ -57,63 +63,87 @@ panfrost_create_kms_dumb_buffer_for_resource(struct pipe_resource *rsc,
       }
    }
 
-   struct drm_mode_create_dumb create_dumb = {
-      .width = ALIGN_NPOT(rsc->width0, align_w),
-      .height = rsc->height0,
-      .bpp = util_format_get_blocksizebits(rsc->format),
-   };
-   struct drm_mode_destroy_dumb destroy_dumb = {0};
+   /* Calculate buffer dimensions and size */
+   unsigned width = ALIGN_NPOT(rsc->width0, align_w);
+   unsigned height = rsc->height0;
+   unsigned bpp = util_format_get_blocksizebits(rsc->format);
+   unsigned stride = (width * bpp) / 8;
+   size_t size = stride * height;
 
-   /* create dumb buffer at scanout GPU */
-   int err = drmIoctl(ro->kms_fd, DRM_IOCTL_MODE_CREATE_DUMB, &create_dumb);
-   if (err < 0) {
-      fprintf(stderr, "DRM_IOCTL_MODE_CREATE_DUMB failed: %s\n",
-              strerror(errno));
+   /* Open CMA DMA heap for scanout buffer */
+   dma_heap_fd = open("/dev/dma_heap/linux,cma-uncached", O_RDONLY | O_CLOEXEC);
+   if (dma_heap_fd < 0) {
+      fprintf(stderr, "Failed to open DMA heap: %s\n", strerror(errno));
       return NULL;
    }
 
-   if (create_dumb.pitch % 64)
-      goto free_dumb;
+   /* Allocate from DMA heap */
+   struct dma_heap_allocation_data heap_data = {
+      .len = size,
+      .fd_flags = O_RDWR | O_CLOEXEC,
+      .heap_flags = 0,
+   };
+
+   int err = ioctl(dma_heap_fd, DMA_HEAP_IOCTL_ALLOC, &heap_data);
+   close(dma_heap_fd);
+
+   if (err < 0) {
+      fprintf(stderr, "DMA_HEAP_IOCTL_ALLOC failed: %s\n", strerror(errno));
+      return NULL;
+   }
+
+   dmabuf_fd = heap_data.fd;
+
+   /* Verify stride alignment */
+   if (stride % 64)
+      goto free_buffer;
+
+   /* Import dmabuf as GEM handle */
+   err = drmPrimeFDToHandle(ro->kms_fd, dmabuf_fd, &gem_handle);
+   if (err < 0) {
+      fprintf(stderr, "drmPrimeFDToHandle failed: %s\n", strerror(errno));
+      goto free_buffer;
+   }
 
    simple_mtx_lock(&ro->bo_map_lock);
-   scanout = util_sparse_array_get(&ro->bo_map, create_dumb.handle);
+   scanout = util_sparse_array_get(&ro->bo_map, gem_handle);
    simple_mtx_unlock(&ro->bo_map_lock);
 
    if (!scanout)
-      goto free_dumb;
+      goto free_buffer;
 
-   scanout->handle = create_dumb.handle;
-   scanout->stride = create_dumb.pitch;
-
+   scanout->handle = gem_handle;
+   scanout->stride = stride;
    assert(p_atomic_read(&scanout->refcnt) == 0);
    p_atomic_set(&scanout->refcnt, 1);
 
-   if (!out_handle)
+   if (!out_handle) {
+      /* Caller doesn't need the fd, close it */
+      close(dmabuf_fd);
       return scanout;
+   }
 
    /* fill in winsys handle */
    memset(out_handle, 0, sizeof(*out_handle));
    out_handle->type = WINSYS_HANDLE_TYPE_FD;
-   out_handle->stride = create_dumb.pitch;
-
-   err = drmPrimeHandleToFD(ro->kms_fd, create_dumb.handle, DRM_CLOEXEC | DRM_RDWR,
-                            (int *)&out_handle->handle);
-   if (err < 0) {
-      fprintf(stderr, "failed to export dumb buffer: %s\n", strerror(errno));
-      goto free_dumb;
-   }
+   out_handle->stride = stride;
+   out_handle->handle = dmabuf_fd; /* Transfer ownership of fd to caller */
 
    return scanout;
 
-free_dumb:
-   /* If an error occured, make sure we reset the scanout object before
+free_buffer:
+   /* If an error occurred, make sure we reset the scanout object before
     * leaving.
     */
    if (scanout)
       memset(scanout, 0, sizeof(*scanout));
 
-   destroy_dumb.handle = create_dumb.handle;
-   drmIoctl(ro->kms_fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy_dumb);
+   if (gem_handle) {
+      gem_close.handle = gem_handle;
+      drmIoctl(ro->kms_fd, DRM_IOCTL_GEM_CLOSE, &gem_close);
+   }
+
+   close(dmabuf_fd);
 
    return NULL;
 }
