@@ -41,7 +41,7 @@ void
 renderonly_scanout_destroy(struct renderonly_scanout *scanout,
 			   struct renderonly *ro)
 {
-   struct drm_mode_destroy_dumb destroy_dumb = {0};
+   struct drm_gem_close gem_close = {0};
 
    assert(p_atomic_read(&scanout->refcnt) > 0);
    if (p_atomic_dec_return(&scanout->refcnt))
@@ -53,10 +53,19 @@ renderonly_scanout_destroy(struct renderonly_scanout *scanout,
     * lock, let's make sure it's still not referenced before freeing it.
     */
    if (p_atomic_read(&scanout->refcnt) == 0 && ro->kms_fd != -1) {
-      destroy_dumb.handle = scanout->handle;
+      /* Close the GEM handle - this releases the kernel's reference
+       * to the dmabuf allocated from DMA heap.
+       *
+       * The actual DMA heap buffer memory will be freed by the kernel
+       * when all references are closed:
+       * - This GEM handle (closed here)
+       * - Any exported dmabuf fds (closed by their owners)
+       */
+      gem_close.handle = scanout->handle;
+      drmIoctl(ro->kms_fd, DRM_IOCTL_GEM_CLOSE, &gem_close);
+
       scanout->handle = 0;
       scanout->stride = 0;
-      drmIoctl(ro->kms_fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy_dumb);
    }
 
    simple_mtx_unlock(&ro->bo_map_lock);
