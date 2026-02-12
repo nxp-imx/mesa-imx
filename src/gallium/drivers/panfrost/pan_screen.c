@@ -689,6 +689,8 @@ panfrost_init_screen_caps(struct panfrost_screen *screen)
    caps->quads_follow_provoking_vertex_convention = true;
    caps->shader_pack_half_float = true;
    caps->has_const_bw = true;
+   caps->cl_gl_sharing = true;
+   caps->dmabuf |= DRM_PRIME_CAP_EXPORT | DRM_PRIME_CAP_IMPORT;
 
    /* Removed in v9 (Valhall) */
    caps->depth_clip_disable_separate = dev->arch < 9;
