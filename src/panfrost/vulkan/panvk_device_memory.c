@@ -122,6 +122,7 @@ panvk_AllocateMemory(VkDevice _device,
       to_panvk_physical_device(device->vk.physical);
    struct panvk_device_memory *mem;
    bool can_be_exported = false;
+   bool is_scanout = false;
    VkResult result;
 
    assert(pAllocateInfo->sType == VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
@@ -152,20 +153,12 @@ panvk_AllocateMemory(VkDevice _device,
    if (fd_info && !fd_info->handleType)
       fd_info = NULL;
 
-   /* Check for dedicated allocation info */
-   const VkMemoryDedicatedAllocateInfo *dedicated_info =
-      vk_find_struct_const(pAllocateInfo->pNext, MEMORY_DEDICATED_ALLOCATE_INFO);
-
    /* Check if this is a scanout allocation */
-   bool is_scanout = false;
-   if (dedicated_info && dedicated_info->image != VK_NULL_HANDLE) {
-      VK_FROM_HANDLE(panvk_image, image, dedicated_info->image);
-      is_scanout = (image->vk.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT ||
-                    image->vk.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT ||
-                    image->vk.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &&
-                   (image->vk.tiling == VK_IMAGE_TILING_LINEAR ||
-                    image->vk.tiling == VK_IMAGE_TILING_OPTIMAL);
-   }
+   const struct wsi_memory_allocate_info *wsi_mem_info =
+      vk_find_struct_const(pAllocateInfo->pNext, WSI_MEMORY_ALLOCATE_INFO_MESA);
+
+   if (wsi_mem_info != NULL)
+      is_scanout = true;
 
    if (fd_info) {
       assert(
