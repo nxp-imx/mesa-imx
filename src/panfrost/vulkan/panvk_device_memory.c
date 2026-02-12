@@ -11,12 +11,59 @@
 #include "panvk_device.h"
 #include "panvk_device_memory.h"
 #include "panvk_entrypoints.h"
+#include "panvk_image.h"
 
 #include "pan_props.h"
 
 #include "util/u_atomic.h"
 #include "vk_debug_utils.h"
 #include "vk_log.h"
+
+#include <sys/ioctl.h>
+#include <linux/dma-heap.h>
+
+static VkResult
+panvk_allocate_scanout_bo(struct panvk_device *device,
+                          struct panvk_device_memory *mem,
+                          const VkMemoryAllocateInfo *pAllocateInfo)
+{
+   int dma_heap_fd = -1;
+   int dmabuf_fd = -1;
+   VkResult result = VK_SUCCESS;
+
+   /* Open CMA DMA heap for scanout */
+   dma_heap_fd = open("/dev/dma_heap/linux,cma-uncached", O_RDONLY | O_CLOEXEC);
+   if (dma_heap_fd < 0) {
+      return vk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+   }
+
+   /* Allocate from DMA heap */
+   struct dma_heap_allocation_data heap_data = {
+      .len = pAllocateInfo->allocationSize,
+      .fd_flags = O_RDWR | O_CLOEXEC,
+      .heap_flags = 0,
+   };
+
+   int err = ioctl(dma_heap_fd, DMA_HEAP_IOCTL_ALLOC, &heap_data);
+   close(dma_heap_fd);
+
+   if (err < 0) {
+      return vk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+   }
+
+   dmabuf_fd = heap_data.fd;
+
+   /* Import dmabuf as pan_kmod BO */
+   mem->bo = pan_kmod_bo_import(device->kmod.dev, dmabuf_fd);
+   if (!mem->bo) {
+      close(dmabuf_fd);
+      return vk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+   }
+
+   close(dmabuf_fd);
+
+   return VK_SUCCESS;
+}
 
 static void
 panvk_memory_emit_report(struct panvk_device *device,
@@ -105,6 +152,21 @@ panvk_AllocateMemory(VkDevice _device,
    if (fd_info && !fd_info->handleType)
       fd_info = NULL;
 
+   /* Check for dedicated allocation info */
+   const VkMemoryDedicatedAllocateInfo *dedicated_info =
+      vk_find_struct_const(pAllocateInfo->pNext, MEMORY_DEDICATED_ALLOCATE_INFO);
+
+   /* Check if this is a scanout allocation */
+   bool is_scanout = false;
+   if (dedicated_info && dedicated_info->image != VK_NULL_HANDLE) {
+      VK_FROM_HANDLE(panvk_image, image, dedicated_info->image);
+      is_scanout = (image->vk.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT ||
+                    image->vk.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT ||
+                    image->vk.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &&
+                   (image->vk.tiling == VK_IMAGE_TILING_LINEAR ||
+                    image->vk.tiling == VK_IMAGE_TILING_OPTIMAL);
+   }
+
    if (fd_info) {
       assert(
          fd_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
@@ -113,6 +175,13 @@ panvk_AllocateMemory(VkDevice _device,
       mem->bo = pan_kmod_bo_import(device->kmod.dev, fd_info->fd);
       if (!mem->bo) {
          result = panvk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE);
+         goto err_destroy_mem;
+      }
+   } else if (is_scanout) {
+      /* Use dma heap for scanout allocation */
+      VkResult result = panvk_allocate_scanout_bo(device, mem, pAllocateInfo);
+      if (result != VK_SUCCESS) {
+         result = panvk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
          goto err_destroy_mem;
       }
    } else {
