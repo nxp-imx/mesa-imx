@@ -172,9 +172,8 @@ panvk_AllocateMemory(VkDevice _device,
       }
    } else if (is_scanout) {
       /* Use dma heap for scanout allocation */
-      VkResult result = panvk_allocate_scanout_bo(device, mem, pAllocateInfo);
+      result = panvk_allocate_scanout_bo(device, mem, pAllocateInfo);
       if (result != VK_SUCCESS) {
-         result = panvk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
          goto err_destroy_mem;
       }
    } else {
