@@ -706,8 +706,8 @@ impl Context {
                     pipe_format::PIPE_FORMAT_NONE,
                     (0, 0),
                     adj_size,
-                    0,
-                    0,
+                    1,
+                    1,
                     0,
                     false,
                 )
