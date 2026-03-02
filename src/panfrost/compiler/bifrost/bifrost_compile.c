@@ -2602,7 +2602,10 @@ bi_alu_src_index(bi_builder *b, nir_alu_src src, unsigned comps)
          channels[i] = src.swizzle[i];
       }
 
-      if (comps == 2 || comps == 4) {
+      /* Valhall 8-bit widen encoding does not accept all byte half-swizzles
+       * (for example .b1100), so keep vec2 on the generic path that builds a
+       * temporary with a coherent swizzle. */
+      if (comps == 4) {
          enum bi_swizzle swizzle;
          if (bi_byte_swizzle_from_nir_swizzle(channels, comps, &swizzle)) {
             bi_index ret = bi_src_index(&src.src);
