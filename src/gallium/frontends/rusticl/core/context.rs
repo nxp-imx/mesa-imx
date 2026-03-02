@@ -679,14 +679,17 @@ impl Context {
         size: usize,
     ) -> CLResult<HashMap<&'static Device, PipeResourceOwned>> {
         let adj_size: u32 = size.try_into_with_err(CL_OUT_OF_HOST_MEMORY)?;
-        let fd = FenceFd { fd: fd };
+
+        if fd < 0 {
+            return Err(CL_INVALID_VALUE);
+        }
 
         let mut res = HashMap::new();
         for dev in &self.devs {
             let resource = dev
                 .screen()
                 .resource_import_dmabuf(
-                    fd.fd as u32,
+                    fd as u32,
                     0,
                     pipe_texture_target::PIPE_BUFFER,
                     pipe_format::PIPE_FORMAT_NONE,
@@ -726,7 +729,11 @@ impl Context {
             .image_array_size
             .try_into_with_err(CL_OUT_OF_HOST_MEMORY)?;
 
-        let fd = FenceFd { fd: fd };
+
+        if fd < 0 {
+            return Err(CL_INVALID_VALUE);
+        }
+
         let mut res = HashMap::new();
         for dev in &self.devs {
             let enable_bind_as_image =
@@ -734,7 +741,7 @@ impl Context {
             let resource = dev
                 .screen()
                 .resource_import_dmabuf(
-                    fd.fd as u32,
+                    fd as u32,
                     0,
                     target,
                     pipe_format,
