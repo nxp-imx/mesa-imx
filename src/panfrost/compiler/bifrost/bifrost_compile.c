@@ -5540,11 +5540,15 @@ bi_vectorize_filter(const nir_instr *instr, const void *data)
       return 0;
 
    const nir_alu_instr *alu = nir_instr_as_alu(instr);
-
    switch (alu->op) {
    case nir_op_pack_uvec2_to_uint:
    case nir_op_pack_uvec4_to_uint:
       return 0;
+   case nir_op_b32csel:
+      /* Backend only supports scalar b32csel, except the 16-bit vec2 form
+       * handled specially as MUX.v2i16 in bi_emit_alu().
+       */
+      return (alu->def.bit_size == 16) ? 2 : 1;
    case nir_op_frcp:
    case nir_op_frsq:
    case nir_op_ishl:
