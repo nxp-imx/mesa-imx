@@ -1529,6 +1529,8 @@ panfrost_can_discard(struct pipe_resource *resource, const struct pipe_box *box,
            !(rsrc->bo->flags & PAN_BO_SHARED));
 }
 
+#define PAN_COPY_SIZE 512
+
 static void *
 panfrost_ptr_map(struct pipe_context *pctx, struct pipe_resource *resource,
                  unsigned level,
@@ -1675,7 +1677,7 @@ panfrost_ptr_map(struct pipe_context *pctx, struct pipe_resource *resource,
           * importer/exporter wouldn't see the change we're
           * doing to it.
           */
-         if (!(bo->flags & PAN_BO_SHARED)) {
+         if (!(bo->flags & PAN_BO_SHARED) && (!copy_resource || panfrost_bo_size(bo) <= PAN_COPY_SIZE)) {
             newbo =
                panfrost_bo_create(dev, panfrost_bo_size(bo), flags, bo->label);
          }
