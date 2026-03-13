@@ -1,0 +1,431 @@
+{
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "spdxVersion": "SPDX-2.3",
+  "creationInfo": {
+    "created": "2026-03-13T07:45:00Z",
+    "creators": [
+      "Organization: NXP"
+    ],
+    "licenseListVersion": "3.26"
+  },
+  "name": "mesa-imx-imx_26.0.0",
+  "dataLicense": "CC0-1.0",
+  "documentNamespace": "https://nxp.com/spdx/817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "name": "mesa-imx",
+      "versionInfo": "imx_26.0.0",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: mesa-imx",
+      "supplier": "NOASSERTION",
+      "externalRefs": [],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---7f2f8638-4d50-4970-93e3-907cf8dce99d",
+      "name": "Android",
+      "versionInfo": "29.0.6",
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "homepage": "http://www.android.com",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: debian",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "f8a5ea66-adc7-4016-9053-5a7c6b3b8b1f",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/android-libbacktrace-dev@29.0.6-23?arch=arm64&epoch=1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---0560bba2-394f-4ba4-a0d4-10f94d3c546d",
+      "name": "Android",
+      "versionInfo": "31.0.3",
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "homepage": "http://www.android.com",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: debian",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "9db92557-253a-4417-98c7-55fa3bbc877e",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/android-liblog-dev@31.0.3-1~exp3?arch=all&epoch=1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---31b06fa0-7bce-4f77-b419-10314cdbe58e",
+      "name": "Android - platform - system - core",
+      "versionInfo": "10.0.0+r36",
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "homepage": "https://android.googlesource.com/platform/system/core/",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: ubuntu",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "d907a792-c372-4ff4-99aa-41d89fd996b9",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/ubuntu/android-platform-system-core-headers@10.0.0%2Br36-4?arch=all&epoch=1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---718df5cd-b780-481a-bd70-959b07828fd0",
+      "name": "BLAKE3",
+      "versionInfo": "1.8.2",
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "homepage": "https://github.com/BLAKE3-team/BLAKE3",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: opensuse",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "feec1b91-7d28-4d25-b85a-243116c0fd6e",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:rpm/opensuse/blake3@1.8.2-2.1?arch=aarch64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---40131d7c-09e9-4ef1-9c2b-084b4f0efded",
+      "name": "Google C++ Testing Framework",
+      "versionInfo": "1.13.0",
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "homepage": "https://github.com/google/googletest/",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: debian",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:redhat_package:gmock-debuginfo:1.13.0:1.el9:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:redhat_package:gmock-devel:1.13.0:1.el9:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:redhat_package:gmock:1.13.0:1.el9:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:redhat_package:gtest-debuginfo:1.13.0:1.el9:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:redhat_package:gtest-debugsource:1.13.0:1.el9:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "fff89f9a-0a12-4e28-b969-1dd84c782faf",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libgtest-dev@1.13.0-4?arch=arm64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---ae157347-e0e6-44ef-afd8-0ac0e745a1a5",
+      "name": "internet-checksum",
+      "versionInfo": "0.2.1",
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "homepage": "https://crates.io/crates/internet-checksum",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: crates",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "9f88e499-dcc1-49a8-8d0d-3e6fc7aebecd",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:cargo/internet-checksum@0.2.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---6e25d7fe-fc52-4b2d-b7e1-8a318d518e46",
+      "name": "libvulkan-dev",
+      "versionInfo": "1.4.335.0",
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "homepage": "https://github.com/KhronosGroup/Vulkan-LoaderAndValidationLayers",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: debian",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "e1b1de8b-f145-456c-a547-cd3768293cc1",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libvulkan-dev@1.4.335.0-1%2Bb1?arch=arm64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---e1e1e006-00b9-4f34-b195-b73ea64ccc4b",
+      "name": "Mesa",
+      "versionInfo": "26.0.0",
+      "licenseConcluded": "(BSL-1.0 AND MIT AND SGI-B-2.0)",
+      "licenseDeclared": "(BSL-1.0 AND MIT AND SGI-B-2.0)",
+      "homepage": "https://mesa3d.org/",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: Mesa",
+      "supplier": "NOASSERTION",
+      "externalRefs": [],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---fb145dfd-b99a-42ff-9668-da2f75cd3851",
+      "name": "Mesa-libEGL-devel",
+      "versionInfo": "24.3.4",
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "homepage": "http://www.mesa3d.org",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: fedora",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "c980a3a0-7d5a-4424-8709-fe5444621c2e",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:rpm/fedora/mesa-libegl-devel@24.3.4-2.fc42?arch=aarch64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---0a6388c3-8029-4605-b30d-ebe6b7fd1c7d",
+      "name": "mesa3d_protocols",
+      "versionInfo": "0.1.7",
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "homepage": "https://crates.io/crates/mesa3d_protocols",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: crates",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "f644d95d-bcd0-4678-b7f1-9375e801c1f8",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:cargo/mesa3d_protocols@0.1.7",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---f9af4d00-5511-4648-b540-74ff5c1cebbd",
+      "name": "mesa3d_util",
+      "versionInfo": "0.1.73",
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "homepage": "https://crates.io/crates/mesa3d_util",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: crates",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "e7c8f956-9f68-4249-ae95-00247b3733ab",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:cargo/mesa3d_util@0.1.73",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---260d165c-8f88-44a6-ad1c-a77308dc29da",
+      "name": "mesa3d_util",
+      "versionInfo": "0.1.76-alpha.0",
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "homepage": "https://crates.io/crates/mesa3d_util",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: crates",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "c32431ce-7b95-41db-96e8-d4757c344f8d",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:cargo/mesa3d_util@0.1.76-alpha.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---2ed951d1-b05e-497d-92f9-c8509808e168",
+      "name": "opencl-headers",
+      "versionInfo": "3.0~2025.07.22",
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "homepage": "http://www.khronos.org/registry/cl/",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: debian",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "3f291a53-79a5-4c2b-9aa0-f9e9e3e4fb67",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/opencl-c-headers@3.0~2025.07.22-2?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---0560bba2-394f-4ba4-a0d4-10f94d3c546d"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---0a6388c3-8029-4605-b30d-ebe6b7fd1c7d"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---260d165c-8f88-44a6-ad1c-a77308dc29da"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---2ed951d1-b05e-497d-92f9-c8509808e168"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---31b06fa0-7bce-4f77-b419-10314cdbe58e"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---40131d7c-09e9-4ef1-9c2b-084b4f0efded"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---6e25d7fe-fc52-4b2d-b7e1-8a318d518e46"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---718df5cd-b780-481a-bd70-959b07828fd0"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---7f2f8638-4d50-4970-93e3-907cf8dce99d"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---ae157347-e0e6-44ef-afd8-0ac0e745a1a5"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---e1e1e006-00b9-4f34-b195-b73ea64ccc4b"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---e1e1e006-00b9-4f34-b195-b73ea64ccc4b"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---f9af4d00-5511-4648-b540-74ff5c1cebbd"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee",
+      "relationshipType": "DYNAMIC_LINK",
+      "relatedSpdxElement": "SPDXRef-package-817530c1-d45c-48e1-a9ea-5d7cf57b94ee---fb145dfd-b99a-42ff-9668-da2f75cd3851"
+    }
+  ]
+}
