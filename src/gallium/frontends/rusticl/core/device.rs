@@ -646,7 +646,7 @@ impl DeviceBase {
         add_ext(1, 0, 0, "cl_khr_local_int32_extended_atomics");
         add_ext(2, 0, 0, "cl_khr_integer_dot_product");
         add_ext(1, 0, 0, "cl_khr_spirv_no_integer_wrap_decoration");
-        add_ext(1, 0, 0, "cl_khr_spirv_queries");
+        // add_ext(1, 0, 0, "cl_khr_spirv_queries");
         add_ext(1, 0, 0, "cl_khr_suggested_local_work_size");
         add_ext(1, 0, 0, "cl_ext_immutable_memory_objects");
 
