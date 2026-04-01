@@ -34,9 +34,21 @@
 #include "pipe/p_context.h"
 #include "util/u_memory.h"
 #include "util/u_math.h"
+#include "util/list.h"
 
 #include "u_upload_mgr.h"
 
+struct u_upload_buffer_node {
+   struct list_head link;
+   bool  bfence; /* Ready to create fence */
+   struct pipe_fence_handle *fence; /* Upload fence */
+   struct pipe_resource *buffer;   /* Upload buffer. */
+   struct pipe_transfer *transfer; /* Transfer object for the upload buffer. */
+   uint8_t *map;    /* Pointer to the mapped upload buffer. */
+   unsigned buffer_size; /* Same as buffer->width0. */
+   unsigned offset; /* Aligned offset to the upload buffer, pointing
+                     * at the first unused byte. */
+};
 
 struct u_upload_mgr {
    struct pipe_context *pipe;
@@ -48,12 +60,10 @@ struct u_upload_mgr {
    unsigned map_flags;     /* Bitmask of PIPE_MAP_* flags. */
    bool map_persistent; /* If persistent mappings are supported. */
 
-   struct pipe_resource *buffer;   /* Upload buffer. */
-   struct pipe_transfer *transfer; /* Transfer object for the upload buffer. */
-   uint8_t *map;    /* Pointer to the mapped upload buffer. */
-   unsigned buffer_size; /* Same as buffer->width0. */
-   unsigned offset; /* Aligned offset to the upload buffer, pointing
-                     * at the first unused byte. */
+   struct u_upload_buffer_node *node;
+   struct list_head node_list;/* Free list for buffer reuse */
+   unsigned max_buffers;
+   unsigned n_buffers;
 };
 
 
@@ -70,6 +80,11 @@ u_upload_create(struct pipe_context *pipe, unsigned default_size,
    upload->bind = bind;
    upload->usage = usage;
    upload->flags = flags;
+   upload->n_buffers = 0;
+   upload->max_buffers = 3; /* Limited to 3 buffers */
+   upload->node = NULL;
+
+   list_inithead(&upload->node_list);
 
    upload->map_persistent =
       pipe->screen->caps.buffer_map_persistent_coherent;
@@ -120,45 +135,82 @@ u_upload_disable_persistent(struct u_upload_mgr *upload)
 }
 
 static void
-upload_unmap_internal(struct u_upload_mgr *upload, bool destroying)
+upload_unmap_internal(struct u_upload_mgr *upload, struct u_upload_buffer_node* node,  bool destroying)
 {
-   if ((!destroying && upload->map_persistent) || !upload->transfer)
+   if ((!destroying && upload->map_persistent) || !node || !node->transfer)
       return;
 
-   struct pipe_box *box = &upload->transfer->box;
+   struct pipe_box *box = &node->transfer->box;
 
-   if (!upload->map_persistent && (int) upload->offset > box->x) {
-      pipe_buffer_flush_mapped_range(upload->pipe, upload->transfer,
-                                     box->x, upload->offset - box->x);
+   if (!upload->map_persistent && (int) node->offset > box->x) {
+      pipe_buffer_flush_mapped_range(upload->pipe, node->transfer,
+                                     box->x, node->offset - box->x);
    }
 
-   pipe_buffer_unmap(upload->pipe, upload->transfer);
-   upload->transfer = NULL;
-   upload->map = NULL;
+   pipe_buffer_unmap(upload->pipe, node->transfer);
+   node->transfer = NULL;
+   node->map = NULL;
 }
 
 
 void
 u_upload_unmap(struct u_upload_mgr *upload)
 {
-   upload_unmap_internal(upload, false);
+   upload_unmap_internal(upload, upload->node, false);
 }
-
 
 static void
-u_upload_release_buffer(struct u_upload_mgr *upload)
+u_upload_free_node(struct u_upload_mgr *upload, struct u_upload_buffer_node* node, bool releasebuf)
 {
-   /* Unmap and unreference the upload buffer. */
-   upload_unmap_internal(upload, true);
-   upload->buffer_size = 0;
+   struct pipe_screen *screen = upload->pipe->screen;
+
+   upload_unmap_internal(upload, node, true);
+
+   /* Release fence reference if present */
+   if (node->fence) {
+      screen->fence_reference(screen, &node->fence, NULL);
+   }
+
+   if (releasebuf) {
+      /* Release the buffer */
+      pipe_resource_release(upload->pipe, node->buffer);
+   }
+
+   FREE(node);
 }
 
+static struct u_upload_buffer_node*
+u_upload_alloc_node(struct u_upload_mgr *upload, struct pipe_resource **releasebuf)
+{
+   struct u_upload_buffer_node *node = CALLOC_STRUCT(u_upload_buffer_node);
+   if (!node) return NULL;
+
+   memset(node, 0, sizeof *node);
+
+   list_addtail(&node->link, &upload->node_list);
+   upload->n_buffers++;
+
+   /* Remove and actually release oldest buffers if we exceed the limit */
+   if (upload->n_buffers > upload->max_buffers) {
+      struct u_upload_buffer_node *oldest =
+         list_first_entry(&upload->node_list, struct u_upload_buffer_node, link);
+      list_del(&oldest->link);
+      *releasebuf = oldest->buffer;
+      u_upload_free_node(upload, oldest, false);
+      upload->n_buffers--;
+   }
+   return node;
+}
 
 void
 u_upload_destroy(struct u_upload_mgr *upload)
 {
-   u_upload_release_buffer(upload);
-   pipe_resource_release(upload->pipe, upload->buffer);
+   /* Free all buffers in the node list */
+   list_for_each_entry_safe(struct u_upload_buffer_node, node, &upload->node_list, link) {
+      list_del(&node->link);
+      u_upload_free_node(upload, node, true);
+   }
+
    FREE(upload);
 }
 
@@ -170,16 +222,44 @@ u_upload_alloc_buffer(struct u_upload_mgr *upload, unsigned min_size, struct pip
    struct pipe_resource buffer;
    unsigned size;
 
-   /* Release the old buffer, if present:
-    */
-   u_upload_release_buffer(upload);
-   *releasebuf = upload->buffer;
-   upload->buffer = NULL;
+   *releasebuf = NULL;
+
+   if (upload->node)
+      upload->node->bfence = true;
+
+   /* Calculate required size */
+   size = align(MAX2(upload->default_size, min_size), 4096);
+
+   /* Check node list for a suitable buffer */
+   list_for_each_entry_safe(struct u_upload_buffer_node, node, &upload->node_list, link) {
+      if (node->buffer_size < size)
+         continue;
+
+      /* If it is not complete, try next buffer */
+      if (node->bfence || !node->fence)
+         continue;
+
+      /* Check if the fence has been signaled (GPU is done with buffer) */
+      bool fence_signaled = screen->fence_finish(screen, NULL, node->fence, 0);
+
+      /* If fence is not signaled, try next buffer */
+      if (!fence_signaled)
+         continue;
+
+      /* Release the fence */
+      screen->fence_reference(screen, &node->fence, NULL);
+      node->fence = NULL;
+
+      /* Buffer is already mapped, just reset offset */
+      node->offset = 0;
+
+      /* Reuse this buffer from node list */
+      upload->node = node;
+      return upload->node->buffer_size;
+   }
 
    /* Allocate a new one:
     */
-   size = align(MAX2(upload->default_size, min_size), 4096);
-
    memset(&buffer, 0, sizeof buffer);
    buffer.target = PIPE_BUFFER;
    buffer.format = PIPE_FORMAT_R8_UNORM; /* want TYPELESS or similar */
@@ -196,22 +276,28 @@ u_upload_alloc_buffer(struct u_upload_mgr *upload, unsigned min_size, struct pip
                       PIPE_RESOURCE_FLAG_MAP_COHERENT;
    }
 
-   upload->buffer = screen->resource_create(screen, &buffer);
-   if (upload->buffer == NULL)
+   struct u_upload_buffer_node* node = u_upload_alloc_node(upload, releasebuf);
+   if (!node)
+      return 0;
+
+   node->buffer = screen->resource_create(screen, &buffer);
+   if (node->buffer == NULL)
       return 0;
 
    /* Map the new buffer. */
-   upload->map = pipe_buffer_map_range(upload->pipe, upload->buffer,
+   node->map = pipe_buffer_map_range(upload->pipe, node->buffer,
                                        0, size, upload->map_flags,
-                                       &upload->transfer);
-   if (upload->map == NULL) {
-      u_upload_release_buffer(upload);
-      pipe_resource_release(upload->pipe, upload->buffer);
+                                       &node->transfer);
+   if (node->map == NULL) {
+      pipe_resource_release(upload->pipe, node->buffer);
+      node->buffer = NULL;
       return 0;
    }
 
-   upload->buffer_size = size;
-   upload->offset = 0;
+   /* Set buffer node */
+   upload->node = node;
+   node->buffer_size = size;
+   node->offset = 0;
    return size;
 }
 
@@ -239,8 +325,8 @@ u_upload_alloc(struct u_upload_mgr *upload,
                struct pipe_resource **releasebuf,
                void **ptr)
 {
-   unsigned buffer_size = upload->buffer_size;
-   unsigned offset = MAX2(min_out_offset, upload->offset);
+   unsigned buffer_size = upload->node ? upload->node->buffer_size : 0;
+   unsigned offset = MAX2(min_out_offset, upload->node ? upload->node->offset : 0);
 
    offset = align(offset, alignment);
 
@@ -262,21 +348,21 @@ u_upload_alloc(struct u_upload_mgr *upload,
       *releasebuf = NULL;
    }
 
-   if (unlikely(!upload->map)) {
-      upload->map = pipe_buffer_map_range(upload->pipe, upload->buffer,
+   if (unlikely(!upload->node->map)) {
+      upload->node->map = pipe_buffer_map_range(upload->pipe, upload->node->buffer,
                                           offset,
                                           buffer_size - offset,
                                           upload->map_flags,
-                                          &upload->transfer);
-      if (unlikely(!upload->map)) {
-         upload->transfer = NULL;
+                                          &upload->node->transfer);
+      if (unlikely(!upload->node->map)) {
+         upload->node->transfer = NULL;
          *out_offset = ~0;
          *ptr = NULL;
          *releasebuf = NULL;
          return;
       }
 
-      upload->map -= offset;
+      upload->node->map -= offset;
    }
 
    assert(offset < buffer_size);
@@ -284,11 +370,11 @@ u_upload_alloc(struct u_upload_mgr *upload,
    assert(size);
 
    /* Emit the return values: */
-   *ptr = upload->map + offset;
+   *ptr = upload->node->map + offset;
    *out_offset = offset;
-   *outbuf = upload->buffer;
+   *outbuf = upload->node->buffer;
 
-   upload->offset = offset + size;
+   upload->node->offset = offset + size;
 }
 
 void
@@ -342,4 +428,17 @@ u_upload_data_ref(struct u_upload_mgr *upload,
    u_upload_data(upload, min_out_offset, size, alignment, data, out_offset, &pres, &releasebuf);
    pipe_resource_release(upload->pipe, releasebuf);
    pipe_resource_reference(outbuf, pres);
+}
+
+void
+u_upload_submit(struct u_upload_mgr *upload)
+{
+   struct pipe_screen *screen = upload->pipe->screen;
+
+   list_for_each_entry_safe(struct u_upload_buffer_node, node, &upload->node_list, link) {
+      /* Create fence for the available buffer */
+      if (!node->bfence) continue;
+      upload->pipe->flush(upload->pipe, &node->fence, PIPE_FLUSH_ASYNC);
+      node->bfence = false;
+   }
 }

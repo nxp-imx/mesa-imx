@@ -146,6 +146,10 @@ void u_upload_data_ref(struct u_upload_mgr *upload,
                      unsigned *out_offset,
                      struct pipe_resource **outbuf);
 
+/* submit the upload buffer */
+void
+u_upload_submit(struct u_upload_mgr *upload);
+
 #ifdef __cplusplus
 } // extern "C" {
 #endif

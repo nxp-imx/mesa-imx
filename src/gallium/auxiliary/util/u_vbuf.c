@@ -1767,6 +1767,8 @@ void u_vbuf_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *inf
       u_vbuf_translate_end(mgr);
    }
 
+   u_upload_submit(pipe->stream_uploader);
+
 out:
    pipe_resource_release(pipe, releasebuf);
    for (unsigned i = 0; i < release_count; i++)
