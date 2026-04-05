@@ -1,0 +1,388 @@
+#!/bin/bash
+#==============================================================================
+# Mesa Cross-Compilation Script for i.MX (Panfrost/PanVK + Rusticl)
+#==============================================================================
+#
+# Purpose: Cross-compile Mesa with Panfrost (Valhall G310) + PanVK + Rusticl
+#
+# Prerequisites:
+#   1. Run ./fetch_build_native_tool.sh to build LLVM and native Mesa tools
+#   2. Install rust(if needed):
+#      $ curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh
+#      $ source ~/.cargo/env
+#   3. Ensure Rust toolchain >= 1.78 and add AArch64 target:
+#      $ rustup target add aarch64-unknown-linux-gnu
+#   4. Install bindgen-cli:
+#      $ cargo install bindgen-cli
+
+#
+# Usage:
+#   ./build_mesa_cross.sh [OPTIONS]
+#
+# Options:
+#   --debug     Build with debug symbols and no optimization
+#   --asan      Enable AddressSanitizer (requires libasan on target)
+#   --tsan      Enable ThreadSanitizer (requires libtsan on target)
+#   --clean     Clean build directory before building
+#   --help      Show this help message
+#
+# Note: ASAN and TSAN are mutually exclusive.
+#       For sanitizers to work, target rootfs must have corresponding
+#       runtime libraries (libasan.so / libtsan.so).
+#
+#==============================================================================
+
+set -e
+
+#==============================================================================
+# Parse command line arguments
+#==============================================================================
+
+BUILD_TYPE="release"
+ENABLE_ASAN=0
+ENABLE_TSAN=0
+CLEAN_BUILD=0
+
+show_help() {
+    sed -n '/^# Usage:/,/^#====/p' "$0" | grep '^#' | sed 's/^# \?//'
+    exit 0
+}
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --debug)
+            BUILD_TYPE="debug"
+            shift
+            ;;
+        --asan)
+            ENABLE_ASAN=1
+            shift
+            ;;
+        --tsan)
+            ENABLE_TSAN=1
+            shift
+            ;;
+        --clean)
+            CLEAN_BUILD=1
+            shift
+            ;;
+        --help|-h)
+            show_help
+            ;;
+        *)
+            echo "Unknown option: $1"
+            echo "Use --help for usage information."
+            exit 1
+            ;;
+    esac
+done
+
+# Validate options
+if [[ ${ENABLE_ASAN} -eq 1 && ${ENABLE_TSAN} -eq 1 ]]; then
+    echo "ERROR: ASAN and TSAN are mutually exclusive. Choose one."
+    exit 1
+fi
+
+#==============================================================================
+# Configuration
+#==============================================================================
+SDK_PATH="/opt/fsl-imx-internal-xwayland/6.18-whinlatter"
+
+MESA_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LLVM_NATIVE_PATH="${MESA_SRC}/build_native/llvm_native/install"
+MESA_NATIVE_DIR="${MESA_SRC}/build_native/mesa_native"
+BUILD_DIR="${MESA_SRC}/build"
+# Install prefix on target system (not local path)
+# Libraries will be installed to DESTDIR + PREFIX
+INSTALL_PREFIX="/usr"
+DESTDIR="${MESA_SRC}/install"
+JOBS="${JOBS:-$(nproc)}"
+CROSS_FILE="${MESA_SRC}/aarch64-poky-linux.cross"
+HOST_PKG_CONFIG="/usr/bin/pkg-config"
+
+# Clean build if requested
+if [[ ${CLEAN_BUILD} -eq 1 ]]; then
+    echo "Cleaning build directory..."
+    rm -rf "${BUILD_DIR}" "${DESTDIR}" "${CROSS_FILE}"
+fi
+
+# Determine sanitizer string for display
+SANITIZER_STR="none"
+[[ ${ENABLE_ASAN} -eq 1 ]] && SANITIZER_STR="asan"
+[[ ${ENABLE_TSAN} -eq 1 ]] && SANITIZER_STR="tsan"
+
+echo "Mesa Cross-Compilation Script"
+echo "=========================================="
+echo "SDK_PATH:         ${SDK_PATH}"
+echo "LLVM_NATIVE_PATH: ${LLVM_NATIVE_PATH}"
+echo "BUILD_DIR:        ${BUILD_DIR}"
+echo "INSTALL_PREFIX:   ${INSTALL_PREFIX}"
+echo "DESTDIR:          ${DESTDIR}"
+echo "BUILD_TYPE:       ${BUILD_TYPE}"
+echo "SANITIZER:        ${SANITIZER_STR}"
+echo "JOBS:             ${JOBS}"
+echo "=========================================="
+
+# Verify native tools exist
+if [[ ! -f "${MESA_NATIVE_DIR}/src/compiler/clc/mesa_clc" ]] || \
+   [[ ! -f "${MESA_NATIVE_DIR}/src/compiler/spirv/vtn_bindgen2" ]] || \
+   [[ ! -f "${MESA_NATIVE_DIR}/src/panfrost/clc/panfrost_compile" ]]; then
+    echo "ERROR: Native tools not found. Run ./fetch_build_native_tool.sh first."
+    exit 1
+fi
+
+#==============================================================================
+# Step 1: Cross-compile Mesa
+#==============================================================================
+
+build_cross_mesa() {
+    echo "========================================"
+    echo "Step 2: Cross-compiling Mesa"
+    echo "========================================"
+
+    setup_cross_env
+
+    if [[ ! -f "${BUILD_DIR}/build.ninja" ]]; then
+        echo "Configuring cross-compilation..."
+        
+        # Build type options
+        local BUILDTYPE_OPTS=""
+        if [[ "${BUILD_TYPE}" == "debug" ]]; then
+            BUILDTYPE_OPTS="--buildtype=debug -Db_ndebug=false"
+        else
+            BUILDTYPE_OPTS="--buildtype=release -Db_ndebug=true"
+        fi
+        
+        # Note: Sanitizer flags are added via cross file [built-in options] section
+        # instead of -Db_sanitize, because Meson's sanitizer linker test fails
+        # in cross-compilation mode.
+        meson setup "${BUILD_DIR}" \
+            --cross-file "${CROSS_FILE}" \
+            --prefix="${INSTALL_PREFIX}" \
+            ${BUILDTYPE_OPTS} \
+            -Dgallium-drivers=panfrost \
+            -Dvulkan-drivers=panfrost \
+            -Dgallium-rusticl=true \
+            -Dplatforms=wayland,x11 \
+            -Degl=enabled \
+            -Dgles1=enabled \
+            -Dgles2=enabled \
+            -Dglx=auto \
+            -Dopengl=true \
+            -Dllvm=enabled \
+            -Dshared-llvm=enabled \
+            -Ddraw-use-llvm=true \
+            -Dmesa-clc=system \
+            -Dprecomp-compiler=system \
+            -Dbuild-tests=false \
+            -Dgallium-va=disabled \
+            -Dgbm=enabled \
+            -Dglvnd=disabled \
+            -Dglx-read-only-text=true \
+            -Dlibunwind=disabled \
+            -Dlmsensors=disabled \
+            -Dvideo-codecs=all \
+            -Dxmlconfig=enabled \
+            -Dinstall-mesa-clc=true \
+            -Dmesa-clc-bundle-headers=enabled
+    fi
+
+    echo "Building Mesa..."
+    ninja -C "${BUILD_DIR}" -j"${JOBS}"
+
+    echo "Mesa cross-compilation complete"
+}
+
+
+
+#==============================================================================
+# Setup cross-compilation environment
+#==============================================================================
+
+setup_cross_env() {
+    echo "Setting up cross-compilation environment..."
+
+    # Source the SDK environment script
+    # Note: SDK script checks LD_LIBRARY_PATH and returns 1 if set, so unset it temporarily
+    local SAVED_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+    unset LD_LIBRARY_PATH
+    source "${SDK_PATH}/environment-setup-armv8a-poky-linux"
+    if [[ -n "${SAVED_LD_LIBRARY_PATH}" ]]; then
+        export LD_LIBRARY_PATH="${SAVED_LD_LIBRARY_PATH}"
+    fi
+
+    # SDK sets CC/CXX with full flags including -march, -fstack-protector-strong, --sysroot, etc.
+    # Keep these as-is - the cross file will use them
+
+    # Add native tools and LLVM to PATH
+    export PATH="${MESA_NATIVE_DIR}/src/compiler/clc:${MESA_NATIVE_DIR}/src/compiler/spirv:${MESA_NATIVE_DIR}/src/panfrost/clc:${LLVM_NATIVE_PATH}/bin:${PATH}"
+
+    # Native tools need LD_LIBRARY_PATH to find libLLVM.so
+    export LD_LIBRARY_PATH="${LLVM_NATIVE_PATH}/lib:${LD_LIBRARY_PATH:-}"
+
+    # SDK uses PKG_CONFIG_PATH, but we need PKG_CONFIG_LIBDIR for cross-compilation
+    # to prevent finding host packages
+    export PKG_CONFIG_LIBDIR="${SDKTARGETSYSROOT}/usr/lib/pkgconfig:${SDKTARGETSYSROOT}/usr/share/pkgconfig"
+    export PKG_CONFIG_PATH=""
+
+    # Rust cross-compilation - generate .cargo/config.toml
+    mkdir -p "${MESA_SRC}/.cargo"
+    cat > "${MESA_SRC}/.cargo/config.toml" << CARGO_EOF
+[target.aarch64-unknown-linux-gnu]
+linker = "aarch64-poky-linux-gcc"
+rustflags = ["-C", "link-arg=--sysroot=${SDKTARGETSYSROOT}"]
+CARGO_EOF
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=--sysroot=${SDKTARGETSYSROOT}"
+
+    # bindgen configuration
+    # -O2: avoid _FORTIFY_SOURCE warning (requires optimization)
+    # -U_FORTIFY_SOURCE: undefine _FORTIFY_SOURCE from sysroot headers
+    # Get GCC version dynamically from compiler
+    local GCC_VERSION
+    GCC_VERSION="$(aarch64-poky-linux-gcc -dumpversion)"
+    local CXX_INCLUDE="${SDKTARGETSYSROOT}/usr/include/c++/${GCC_VERSION}"
+    local CXX_INCLUDE_ARCH="${SDKTARGETSYSROOT}/usr/include/c++/${GCC_VERSION}/aarch64-poky-linux"
+    export BINDGEN_EXTRA_CLANG_ARGS="--target=aarch64-linux-gnu --sysroot=${SDKTARGETSYSROOT} -I${SDKTARGETSYSROOT}/usr/include -I${CXX_INCLUDE} -I${CXX_INCLUDE_ARCH} -O2 -U_FORTIFY_SOURCE"
+
+    # Create dummy rustfmt to avoid bindgen warnings (rustfmt is optional for formatting)
+    mkdir -p "${BUILD_DIR}"
+    cat > "${BUILD_DIR}/rustfmt" << 'RUSTFMT_EOF'
+#!/bin/bash
+# Dummy rustfmt - just pass through stdin to stdout
+cat
+RUSTFMT_EOF
+    chmod +x "${BUILD_DIR}/rustfmt"
+    export PATH="${BUILD_DIR}:${PATH}"
+
+    # Generate cross file from SDK environment
+    # All compiler flags (-march, --sysroot, etc.) come from SDK's CC/CXX
+    # llvm-config-target is a wrapper generated by fetch_build_native_tool.sh that
+    # emulates llvm-config for target aarch64 LLVM (cannot run on x86_64 host)
+    if [[ ! -x "${HOST_PKG_CONFIG}" ]]; then
+        echo "ERROR: Host pkg-config not executable: ${HOST_PKG_CONFIG}"
+        exit 1
+    fi
+
+    echo "Generating cross file: ${CROSS_FILE}"
+    
+    # Convert CC/CXX strings to meson array format
+    # e.g., "gcc -O2 -Wall" -> ['gcc', '-O2', '-Wall']
+    # First normalize multiple spaces to single space, then convert to array
+    local CC_ARRAY CXX_ARRAY
+    CC_ARRAY="['$(echo ${CC} | sed 's/  */ /g' | sed "s/ /', '/g")']" 
+    CXX_ARRAY="['$(echo ${CXX} | sed 's/  */ /g' | sed "s/ /', '/g")']"
+
+    # Sanitizer flags - added directly to cross file instead of Meson's b_sanitize
+    # because b_sanitize's linker test can fail in cross-compilation
+    local SANITIZER_CFLAGS=""
+    local SANITIZER_LDFLAGS=""
+    if [[ ${ENABLE_ASAN} -eq 1 ]]; then
+        SANITIZER_CFLAGS="'-fsanitize=address', '-fno-omit-frame-pointer'"
+        SANITIZER_LDFLAGS="'-fsanitize=address'"
+    elif [[ ${ENABLE_TSAN} -eq 1 ]]; then
+        SANITIZER_CFLAGS="'-fsanitize=thread'"
+        SANITIZER_LDFLAGS="'-fsanitize=thread'"
+    fi
+
+    # Build c_args/cpp_args/link_args sections
+    local EXTRA_ARGS_SECTION=""
+    if [[ -n "${SANITIZER_CFLAGS}" ]]; then
+        EXTRA_ARGS_SECTION="
+[built-in options]
+c_args = [${SANITIZER_CFLAGS}]
+cpp_args = [${SANITIZER_CFLAGS}]
+c_link_args = [${SANITIZER_LDFLAGS}]
+cpp_link_args = [${SANITIZER_LDFLAGS}]"
+    fi
+    
+    cat > "${CROSS_FILE}" << CROSSFILE_EOF
+# Meson cross file for aarch64-poky-linux (i.MX)
+# Auto-generated by build_mesa_cross.sh from SDK environment
+# SDK: ${SDK_PATH}
+# Build type: ${BUILD_TYPE}, Sanitizer: ${SANITIZER_STR}
+
+[binaries]
+c = ${CC_ARRAY}
+cpp = ${CXX_ARRAY}
+ar = '${AR}'
+nm = '${NM}'
+strip = '${STRIP}'
+readelf = '${READELF}'
+objcopy = '${OBJCOPY}'
+pkg-config = '${HOST_PKG_CONFIG}'
+llvm-config = '${LLVM_NATIVE_PATH}/bin/llvm-config-target'
+rust = ['rustc', '--target', 'aarch64-unknown-linux-gnu']
+${EXTRA_ARGS_SECTION}
+
+[properties]
+needs_exe_wrapper = true
+
+[host_machine]
+system = 'linux'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'
+CROSSFILE_EOF
+
+    echo "CC:     ${CC}"
+    echo "CXX:    ${CXX}"
+    echo "CFLAGS: ${CFLAGS}"
+    echo "SDKTARGETSYSROOT: ${SDKTARGETSYSROOT}"
+}
+
+#==============================================================================
+# Step 3: Install Mesa
+#==============================================================================
+
+install_mesa() {
+    echo "========================================"
+    echo "Step 3: Installing Mesa"
+    echo "========================================"
+
+    setup_cross_env
+
+    # Install with DESTDIR so files go to local staging directory
+    # but paths inside libraries use INSTALL_PREFIX (/usr)
+    DESTDIR="${DESTDIR}" ninja -C "${BUILD_DIR}" install
+
+    local STAGING="${DESTDIR}"/${INSTALL_PREFIX}
+
+    # Create dri directory with driver symlinks
+    local DRI_DIR="${STAGING}/lib/dri"
+    mkdir -p "${DRI_DIR}"
+    ln -sf ../libgallium-26.1.0-devel.so "${DRI_DIR}/panfrost_dri.so"
+
+    # Remove files not needed on target
+    rm -rf "${DESTDIR}/etc"
+    rm -rf "${DESTDIR}/opt"
+    rm -rf "${DESTDIR}/install/lib"
+    rm -rf "${STAGING}/include"
+    rm -rf "${STAGING}/share"
+    rm -rf "${STAGING}/lib/pkgconfig"
+
+    echo "Mesa installed to: ${DESTDIR}"
+    echo "Copy ${DESTDIR}/* to target rootfs"
+}
+
+#==============================================================================
+# Main
+#==============================================================================
+
+main() {
+    cd "${MESA_SRC}"
+
+    build_cross_mesa
+    install_mesa
+
+    echo ""
+    echo "=========================================="
+    echo "Mesa cross-compilation complete!"
+    echo "=========================================="
+    echo "Build output: ${BUILD_DIR}"
+    echo "Staging directory: ${DESTDIR}${INSTALL_PREFIX}"
+    echo ""
+    echo "To deploy to target, copy:"
+    echo "  ${DESTDIR}${INSTALL_PREFIX}/* -> /usr/"
+}
+
+main
