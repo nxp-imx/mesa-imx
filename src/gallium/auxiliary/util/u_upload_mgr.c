@@ -107,7 +107,7 @@ u_upload_create(struct pipe_context *pipe, unsigned default_size,
 struct u_upload_mgr *
 u_upload_create_default(struct pipe_context *pipe)
 {
-   return u_upload_create(pipe, 1024 * 1024,
+   return u_upload_create(pipe, 4 * 1024 * 1024,
                           PIPE_BIND_VERTEX_BUFFER |
                           PIPE_BIND_INDEX_BUFFER |
                           PIPE_BIND_CONSTANT_BUFFER,
