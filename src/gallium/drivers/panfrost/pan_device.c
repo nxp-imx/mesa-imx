@@ -77,6 +77,7 @@ panfrost_open_device(void *memctx, int fd, struct panfrost_device *dev)
 
    util_sparse_array_init(&dev->bo_map, sizeof(struct panfrost_bo), 512);
 
+   pthread_mutex_init(&dev->bo_access_lock, NULL);
    pthread_mutex_init(&dev->bo_cache.lock, NULL);
    list_inithead(&dev->bo_cache.lru);
 
@@ -142,6 +143,7 @@ panfrost_close_device(struct panfrost_device *dev)
       panfrost_bo_unreference(dev->sample_positions);
       panfrost_bo_cache_evict_all(dev);
       pthread_mutex_destroy(&dev->bo_cache.lock);
+      pthread_mutex_destroy(&dev->bo_access_lock);
       util_sparse_array_finish(&dev->bo_map);
    }
 

@@ -704,6 +704,8 @@ csf_attach_sync_points(struct panfrost_batch *batch, uint32_t vm_sync_handle,
    /* There should be no invisble allocation on CSF. */
    assert(batch->invisible_pool.bos.size == 0);
 
+   pthread_mutex_lock(&dev->bo_access_lock);
+
    /* Attach sync points to batch-private BOs first. We assume BOs can
     * be written by the GPU to keep things simple.
     */
@@ -711,8 +713,10 @@ csf_attach_sync_points(struct panfrost_batch *batch, uint32_t vm_sync_handle,
       (*bo)->gpu_access |= PAN_BO_ACCESS_RW;
       ret = panthor_kmod_bo_attach_sync_point((*bo)->kmod_bo, vm_sync_handle,
                                               vm_sync_signal_point, true);
-      if (ret)
+      if (ret) {
+         pthread_mutex_unlock(&dev->bo_access_lock);
          return ret;
+      }
    }
 
    util_dynarray_foreach(&batch->csf.cs_chunk_pool.bos, struct panfrost_bo *,
@@ -720,8 +724,10 @@ csf_attach_sync_points(struct panfrost_batch *batch, uint32_t vm_sync_handle,
       (*bo)->gpu_access |= PAN_BO_ACCESS_RW;
       ret = panthor_kmod_bo_attach_sync_point((*bo)->kmod_bo, vm_sync_handle,
                                               vm_sync_signal_point, true);
-      if (ret)
+      if (ret) {
+         pthread_mutex_unlock(&dev->bo_access_lock);
          return ret;
+      }
    }
 
    /* Attach the VM sync point to all resources accessed by the batch. */
@@ -738,9 +744,13 @@ csf_attach_sync_points(struct panfrost_batch *batch, uint32_t vm_sync_handle,
       ret = panthor_kmod_bo_attach_sync_point(bo->kmod_bo, vm_sync_handle,
                                               vm_sync_signal_point,
                                               flags & PAN_BO_ACCESS_WRITE);
-      if (ret)
+      if (ret) {
+         pthread_mutex_unlock(&dev->bo_access_lock);
          return ret;
+      }
    }
+
+   pthread_mutex_unlock(&dev->bo_access_lock);
 
    /* And finally transfer the VM sync point to the context syncobj. */
    return drmSyncobjTransfer(panfrost_device_fd(dev), ctx->syncobj, 0,

@@ -111,6 +111,8 @@ jm_submit_jc(struct panfrost_batch *batch, uint64_t first_job_desc,
    pan_bo_access *flags = util_dynarray_begin(&batch->bos);
    unsigned end_bo = util_dynarray_num_elements(&batch->bos, pan_bo_access);
 
+   pthread_mutex_lock(&dev->bo_access_lock);
+
    for (int i = 0; i < end_bo; ++i) {
       if (!flags[i])
          continue;
@@ -129,6 +131,8 @@ jm_submit_jc(struct panfrost_batch *batch, uint64_t first_job_desc,
 
       bo->gpu_access |= flags[i] & (PAN_BO_ACCESS_RW);
    }
+
+   pthread_mutex_unlock(&dev->bo_access_lock);
 
    panfrost_pool_get_bo_handles(&batch->pool,
                                 bo_handles + submit.bo_handle_count);

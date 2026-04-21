@@ -139,31 +139,42 @@ bool
 panfrost_bo_wait(struct panfrost_bo *bo, int64_t timeout_ns, bool wait_readers)
 {
    PAN_TRACE_FUNC(PAN_TRACE_GL_BO);
+   struct panfrost_device *dev = bo->dev;
+   int ret;
 
    /* If the BO has been exported or imported we can't rely on the cached
     * state, we need to call the WAIT_BO ioctl.
     */
    if (!(bo->flags & PAN_BO_SHARED)) {
+      pthread_mutex_lock(&dev->bo_access_lock);
+
       /* If ->gpu_access is 0, the BO is idle, no need to wait. */
-      if (!bo->gpu_access)
+      if (!bo->gpu_access) {
+         pthread_mutex_unlock(&dev->bo_access_lock);
          return true;
+      }
 
       /* If the caller only wants to wait for writers and no
        * writes are pending, we don't have to wait.
        */
-      if (!wait_readers && !(bo->gpu_access & PAN_BO_ACCESS_WRITE))
+      if (!wait_readers && !(bo->gpu_access & PAN_BO_ACCESS_WRITE)) {
+         pthread_mutex_unlock(&dev->bo_access_lock);
          return true;
+      }
    }
 
-   if (pan_kmod_bo_wait(bo->kmod_bo, timeout_ns, !wait_readers)) {
+   ret = pan_kmod_bo_wait(bo->kmod_bo, timeout_ns, !wait_readers);
+
+   if (!(bo->flags & PAN_BO_SHARED)) {
       /* Set gpu_access to 0 so that the next call to bo_wait()
        * doesn't have to call the WAIT_BO ioctl.
        */
-      bo->gpu_access = 0;
-      return true;
+      if(ret)
+         bo->gpu_access = 0;
+      pthread_mutex_unlock(&dev->bo_access_lock);
    }
 
-   return false;
+   return ret;
 }
 
 /* Helper to calculate the bucket index of a BO */
