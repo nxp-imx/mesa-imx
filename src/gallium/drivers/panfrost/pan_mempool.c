@@ -101,6 +101,8 @@ panfrost_pool_get_bo_handles(struct panfrost_pool *pool, uint32_t *handles)
    assert(pool->owned && "pool does not track BOs in unowned mode");
 
    unsigned idx = 0;
+   pthread_mutex_lock(&pool->dev->bo_access_lock);
+
    util_dynarray_foreach(&pool->bos, struct panfrost_bo *, bo) {
       assert(panfrost_bo_handle(*bo) > 0);
       handles[idx++] = panfrost_bo_handle(*bo);
@@ -114,6 +116,8 @@ panfrost_pool_get_bo_handles(struct panfrost_pool *pool, uint32_t *handles)
        */
       (*bo)->gpu_access |= PAN_BO_ACCESS_RW;
    }
+
+   pthread_mutex_unlock(&pool->dev->bo_access_lock);
 }
 
 #define PAN_GUARD_SIZE 4096

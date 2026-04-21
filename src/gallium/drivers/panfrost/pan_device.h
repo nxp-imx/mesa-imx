@@ -113,6 +113,9 @@ struct panfrost_device {
 
    struct renderonly *ro;
 
+   /* Protects panfrost_bo::gpu_access updates and bo_wait fast-path checks. */
+   pthread_mutex_t bo_access_lock;
+
    pthread_mutex_t bo_map_lock;
    struct util_sparse_array bo_map;
 
