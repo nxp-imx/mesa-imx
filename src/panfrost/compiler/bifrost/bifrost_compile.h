@@ -149,6 +149,7 @@ valhal_writes_extended_fifo(uint64_t outputs_written,
                                                                                \
       .has_isub = true,                                                        \
       .vectorize_vec2_16bit = true,                                            \
+      .supports_unaligned_vload_vstore = (arch >= 9),                          \
       .fuse_ffma16 = true,                                                     \
       .fuse_ffma32 = true,                                                     \
       .fuse_ffma64 = true,                                                     \

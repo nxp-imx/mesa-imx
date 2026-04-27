@@ -526,6 +526,15 @@ typedef struct nir_shader_compiler_options {
    bool vectorize_vec2_16bit;
 
    /**
+    * Whether the target supports unaligned vload/vstore vector memory
+    * operations in the SPIR-V frontend.
+    *
+    * If false, vtn_opencl lowers vload/vstore to scalar per-component
+    * accesses.
+    */
+   bool supports_unaligned_vload_vstore;
+
+   /**
     * Should the linker unify inputs_read/outputs_written between adjacent
     * shader stages which are linked into a single program?
     */

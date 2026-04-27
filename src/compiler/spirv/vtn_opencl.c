@@ -784,6 +784,42 @@ handle_core(struct vtn_builder *b, uint32_t opcode,
    return ret_deref ? nir_load_deref(&b->nb, ret_deref) : NULL;
 }
 
+static nir_def *
+vtn_opencl_convert_load_type(struct vtn_builder *b, nir_def *val,
+                             enum glsl_base_type base_type,
+                             enum glsl_base_type ptr_base_type)
+{
+   if (base_type == ptr_base_type)
+      return val;
+
+   assert(ptr_base_type == GLSL_TYPE_FLOAT16 &&
+          (base_type == GLSL_TYPE_FLOAT ||
+           base_type == GLSL_TYPE_DOUBLE));
+
+   return nir_f2fN(&b->nb, val, glsl_base_type_get_bit_size(base_type));
+}
+
+static nir_def *
+vtn_opencl_convert_store_type(struct vtn_builder *b, nir_def *val,
+                              enum glsl_base_type base_type,
+                              enum glsl_base_type ptr_base_type,
+                              nir_rounding_mode rounding)
+{
+   if (base_type == ptr_base_type)
+      return val;
+
+   assert(ptr_base_type == GLSL_TYPE_FLOAT16 &&
+          (base_type == GLSL_TYPE_FLOAT ||
+           base_type == GLSL_TYPE_DOUBLE));
+
+   if (rounding == nir_rounding_mode_undef)
+      return nir_f2f16(&b->nb, val);
+
+   return nir_convert_alu_types(&b->nb, 16, val,
+                                nir_type_float | val->bit_size,
+                                nir_type_float16,
+                                rounding, false);
+}
 
 static void
 _handle_v_load_store(struct vtn_builder *b, enum OpenCLstd_Entrypoints opcode,
@@ -828,42 +864,72 @@ _handle_v_load_store(struct vtn_builder *b, enum OpenCLstd_Entrypoints opcode,
 
    deref = nir_alignment_deref_cast(&b->nb, deref, alignment, 0);
 
-   for (int i = 0; i < components; i++) {
-      nir_def *coffset = nir_iadd_imm(&b->nb, moffset, i);
-      nir_deref_instr *arr_deref = nir_build_deref_ptr_as_array(&b->nb, deref, coffset);
+   bool supports_unaligned_vload_vstore =
+      b->shader->options &&
+      b->shader->options->supports_unaligned_vload_vstore;
+   bool vector_storage_class =
+      p->type->storage_class == SpvStorageClassCrossWorkgroup ||
+      p->type->storage_class == SpvStorageClassWorkgroup ||
+      p->type->storage_class == SpvStorageClassGeneric ||
+      p->type->storage_class == SpvStorageClassPrivate;
+   bool can_use_vector_path =
+      supports_unaligned_vload_vstore &&
+      vector_storage_class &&
+      components > 1 &&
+      glsl_type_is_scalar(p->pointer->type->pointed->type);
+
+   if (can_use_vector_path) {
+      const struct glsl_type *vec_type =
+         glsl_vector_type(ptr_base_type, components);
+      nir_deref_instr *arr_deref =
+         nir_build_deref_ptr_as_array(&b->nb, deref, moffset);
+      nir_deref_instr *vec_deref =
+         nir_build_deref_cast(&b->nb, &arr_deref->def, arr_deref->modes,
+                              vec_type, 0);
 
       if (load) {
-         comps[i] = vtn_local_load(b, arr_deref, p->type->access);
-         ncomps[i] = comps[i]->def;
-         if (base_type != ptr_base_type) {
-            assert(ptr_base_type == GLSL_TYPE_FLOAT16 &&
-                   (base_type == GLSL_TYPE_FLOAT ||
-                    base_type == GLSL_TYPE_DOUBLE));
-            ncomps[i] = nir_f2fN(&b->nb, ncomps[i],
-                                 glsl_base_type_get_bit_size(base_type));
-         }
+         struct vtn_ssa_value *vec =
+            vtn_local_load(b, vec_deref, p->type->access);
+         nir_def *val = vtn_opencl_convert_load_type(b, vec->def,
+                                                     base_type,
+                                                     ptr_base_type);
+         vtn_push_nir_ssa(b, w[2], val);
       } else {
-         struct vtn_ssa_value *ssa = vtn_create_ssa_value(b, glsl_scalar_type(base_type));
-         struct vtn_ssa_value *val = vtn_ssa_value(b, w[5]);
-         ssa->def = nir_channel(&b->nb, val->def, i);
-         if (base_type != ptr_base_type) {
-            assert(ptr_base_type == GLSL_TYPE_FLOAT16 &&
-                   (base_type == GLSL_TYPE_FLOAT ||
-                    base_type == GLSL_TYPE_DOUBLE));
-            if (rounding == nir_rounding_mode_undef) {
-               ssa->def = nir_f2f16(&b->nb, ssa->def);
-            } else {
-               ssa->def = nir_convert_alu_types(&b->nb, 16, ssa->def,
-                                                nir_type_float | ssa->def->bit_size,
-                                                nir_type_float16,
-                                                rounding, false);
-            }
-         }
-         vtn_local_store(b, ssa, arr_deref, p->type->access);
+         struct vtn_ssa_value *ssa =
+            vtn_create_ssa_value(b, glsl_vector_type(ptr_base_type,
+                                                     components));
+         ssa->def = vtn_ssa_value(b, w[5])->def;
+         ssa->def = vtn_opencl_convert_store_type(b, ssa->def,
+                                                  base_type,
+                                                  ptr_base_type,
+                                                  rounding);
+
+         vtn_local_store(b, ssa, vec_deref, p->type->access);
       }
-   }
-   if (load) {
-      vtn_push_nir_ssa(b, w[2], nir_vec(&b->nb, ncomps, components));
+   } else {
+      for (int i = 0; i < components; i++) {
+         nir_def *coffset = nir_iadd_imm(&b->nb, moffset, i);
+         nir_deref_instr *arr_deref = nir_build_deref_ptr_as_array(&b->nb, deref, coffset);
+
+         if (load) {
+            comps[i] = vtn_local_load(b, arr_deref, p->type->access);
+            ncomps[i] = vtn_opencl_convert_load_type(b, comps[i]->def,
+                                                   base_type,
+                                                   ptr_base_type);
+         } else {
+            struct vtn_ssa_value *ssa = vtn_create_ssa_value(b, glsl_scalar_type(base_type));
+            struct vtn_ssa_value *val = vtn_ssa_value(b, w[5]);
+            ssa->def = nir_channel(&b->nb, val->def, i);
+            ssa->def = vtn_opencl_convert_store_type(b, ssa->def,
+                                                   base_type,
+                                                   ptr_base_type,
+                                                   rounding);
+            vtn_local_store(b, ssa, arr_deref, p->type->access);
+         }
+      }
+      if (load) {
+         vtn_push_nir_ssa(b, w[2], nir_vec(&b->nb, ncomps, components));
+      }
    }
 }
 
