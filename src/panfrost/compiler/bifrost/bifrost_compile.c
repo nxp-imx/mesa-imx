@@ -6206,23 +6206,16 @@ bi_lower_ldexp16(nir_builder *b, nir_alu_instr *alu, UNUSED void *data)
     *     than -126 (single- precision) or -1022 (double-precision), the value
     *     returned may be flushed to zero."
     *
-    * So we can't just truncate the exponent. Overflow is undefined behavior,
-    * but we need to return signed zero on underflow. If exp32 < INT16_MIN, we
-    * can use any 16-bit exponent that's sufficiently small to send all f16
-    * values to zero.
-    *
-    * If we test exp32 < INT16_MIN directly, the comparison could not be
-    * vectorized, so instead we test the upper half.
+    * So we can't just truncate the exponent. Overflow is undefined behavior
+    * for GLSL, but OpenCL expects us to return signed infinity, and we need
+    * to return signed zero on underflow. Clamp to a range that's sufficient
+    * to overflow or underflow all f16 values, avoiding implementation-defined
+    * behaviour for huge exponents in LDEXP.v2f16.
     */
-   nir_def *exp16_high = nir_unpack_32_2x16_split_y(b, exp32);
-   nir_def *underflow = nir_ilt16(b, exp16_high, nir_imm_intN_t(b, -1, 16));
-
-   /* TODO: some possible values for this constant can be encoded as small
-    * immediates on valhall. None of the usable immediates have replicated i16
-    * lanes, but for example 0xFAFCFDFE would be {-1284,-514}, both of which
-    * are small enough. */
-   nir_def *min_exp = nir_imm_intN_t(b, -127, 16);
-   nir_def *exp16 = nir_b16csel(b, underflow, min_exp, nir_i2i16(b, exp32));
+   nir_def *min_exp = nir_imm_int(b, -127);
+   nir_def *max_exp = nir_imm_int(b, 127);
+   nir_def *exp16 = nir_i2i16(b, nir_imin(b, nir_imax(b, exp32, min_exp),
+                                          max_exp));
 
    nir_def_replace(&alu->def, nir_ldexp16_pan(b, x, exp16));
 
