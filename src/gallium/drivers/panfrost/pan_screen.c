@@ -1117,6 +1117,7 @@ panfrost_create_screen(int fd, const struct pipe_screen_config *config,
    screen->base.fence_reference = panfrost_fence_reference;
    screen->base.fence_finish = panfrost_fence_finish;
    screen->base.fence_get_fd = panfrost_fence_get_fd;
+   screen->base.semaphore_create = panfrost_semaphore_create;
    screen->base.set_damage_region = panfrost_resource_set_damage_region;
    screen->base.query_compression_rates = panfrost_query_compression_rates;
    screen->base.query_compression_modifiers =
