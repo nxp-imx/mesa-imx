@@ -50,7 +50,9 @@ _LIBRARY_FEATURE_NAMES = {
             "GL_OES_point_sprite", "GL_OES_blend_equation_separate",
             "GL_OES_blend_func_separate", "GL_OES_blend_subtract",
             "GL_OES_framebuffer_object", "GL_OES_stencil_wrap")),
-    "glesv2" : frozenset(("GL_ES_VERSION_2_0", "GL_ES_VERSION_3_0",
+    "glesv2" : frozenset(("GL_ES_VERSION_2_0",
+                           "GL_OES_get_program_binary", "GL_OES_EGL_image",
+                          "GL_ES_VERSION_3_0",
             "GL_ES_VERSION_3_1", "GL_ES_VERSION_3_2",
     )),
 }
