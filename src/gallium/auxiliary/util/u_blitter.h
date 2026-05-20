@@ -99,6 +99,7 @@ struct blitter_context
 
    bool use_index_buffer;
    bool use_single_triangle;
+   bool exact_blit;
 
    /* Private members, really. */
    struct pipe_context *pipe; /**< pipe context */
@@ -236,6 +237,14 @@ bool util_blitter_is_blit_supported(struct blitter_context *blitter,
  * - sample mask
  */
 void util_blitter_copy_texture(struct blitter_context *blitter,
+                               struct pipe_resource *dst,
+                               unsigned dst_level,
+                               unsigned dstx, unsigned dsty, unsigned dstz,
+                               struct pipe_resource *src,
+                               unsigned src_level,
+                               const struct pipe_box *srcbox);
+
+void util_blitter_copy_texture_exact(struct blitter_context *blitter,
                                struct pipe_resource *dst,
                                unsigned dst_level,
                                unsigned dstx, unsigned dsty, unsigned dstz,

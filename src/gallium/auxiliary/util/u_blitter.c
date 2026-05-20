@@ -99,6 +99,12 @@ struct blitter_context_priv
    void *fs_texfetch_depthstencil[PIPE_MAX_TEXTURE_TYPES][2];
    void *fs_texfetch_stencil[PIPE_MAX_TEXTURE_TYPES][2];
 
+   /* FS for integer-coordinate exact copy (uses FragCoord + offset, avoids
+    * interpolation precision issues on large textures).
+    * Indexed by [type][PIPE_TEXTURE_*].
+    */
+   void *fs_texfetch_col_exact[5][PIPE_MAX_TEXTURE_TYPES];
+
    /* FS which outputs one sample from a multisample texture. */
    void *fs_texfetch_col_msaa[5][PIPE_MAX_TEXTURE_TYPES];
    void *fs_texfetch_depth_msaa[PIPE_MAX_TEXTURE_TYPES][2];
@@ -160,6 +166,13 @@ struct blitter_context_priv
    bool cached_all_shaders;
    bool must_unset_vbuf;
    bool use_persp;
+
+   /* Exact mode: when set, blitter_draw_tex overrides texcoords with
+    * constant offset values for the integer-coordinate exact copy shader.
+    */
+   bool exact_mode;
+   float exact_offset_x;
+   float exact_offset_y;
 
    /* The Draw module overrides these functions.
     * Always create the blitter before Draw. */
@@ -487,6 +500,8 @@ void util_blitter_destroy(struct blitter_context *blitter)
             if (ctx->fs_texfetch_col[type][i][inst])
                ctx->delete_fs_state(pipe, ctx->fs_texfetch_col[type][i][inst]);
          }
+         if (ctx->fs_texfetch_col_exact[type][i])
+            ctx->delete_fs_state(pipe, ctx->fs_texfetch_col_exact[type][i]);
          if (ctx->fs_texfetch_col_msaa[type][i])
             ctx->delete_fs_state(pipe, ctx->fs_texfetch_col_msaa[type][i]);
       }
@@ -1062,11 +1077,66 @@ static void *blitter_get_fs_texfetch_col(struct blitter_context_priv *ctx,
          *shader = util_make_fragment_tex_shader(pipe, tgsi_tex,
                                                  stype, dtype,
                                                  use_txf,
-                                                 ctx->use_persp);
+                                                 ctx->use_persp,
+                                                 false);
       }
 
       return *shader;
    }
+}
+
+static void *blitter_get_fs_texfetch_col_exact(struct blitter_context_priv *ctx,
+                                              enum pipe_format src_format,
+                                              enum pipe_format dst_format,
+                                              enum pipe_texture_target target)
+{
+   struct pipe_context *pipe = ctx->base.pipe;
+   enum tgsi_texture_type tgsi_tex =
+      util_pipe_tex_to_tgsi_tex(target, 0);
+   enum tgsi_return_type stype;
+   enum tgsi_return_type dtype;
+   unsigned type;
+
+   assert(target < PIPE_MAX_TEXTURE_TYPES);
+
+   if (util_format_is_pure_uint(src_format)) {
+      stype = TGSI_RETURN_TYPE_UINT;
+      if (util_format_is_pure_uint(dst_format)) {
+         dtype = TGSI_RETURN_TYPE_UINT;
+         type = 0;
+      } else {
+         assert(util_format_is_pure_sint(dst_format));
+         dtype = TGSI_RETURN_TYPE_SINT;
+         type = 1;
+      }
+   } else if (util_format_is_pure_sint(src_format)) {
+      stype = TGSI_RETURN_TYPE_SINT;
+      if (util_format_is_pure_sint(dst_format)) {
+         dtype = TGSI_RETURN_TYPE_SINT;
+         type = 2;
+      } else {
+         assert(util_format_is_pure_uint(dst_format));
+         dtype = TGSI_RETURN_TYPE_UINT;
+         type = 3;
+      }
+   } else {
+      assert(!util_format_is_pure_uint(dst_format) &&
+             !util_format_is_pure_sint(dst_format));
+      dtype = stype = TGSI_RETURN_TYPE_FLOAT;
+      type = 4;
+   }
+
+   void **shader = &ctx->fs_texfetch_col_exact[type][target];
+
+   if (!*shader) {
+      *shader = util_make_fragment_tex_shader(pipe, tgsi_tex,
+                                              stype, dtype,
+                                              true,
+                                              ctx->use_persp,
+                                              true);
+   }
+
+   return *shader;
 }
 
 static inline
@@ -1800,11 +1870,64 @@ void util_blitter_copy_texture(struct blitter_context *blitter,
    util_blitter_default_src_texture(blitter, &src_templ, src, src_level);
    src_view = pipe->create_sampler_view(pipe, src, &src_templ);
 
-   /* Copy. */
+   /* Copy using standard interpolated texcoords (no exact shader). */
    util_blitter_blit_generic(blitter, &dst_templ, &dstbox,
                              src_view, srcbox, src->width0, src->height0,
                              PIPE_MASK_RGBAZS, PIPE_TEX_FILTER_NEAREST, NULL,
                              false, false, 0, NULL);
+
+   pipe_sampler_view_reference(&src_view, NULL);
+}
+
+void util_blitter_copy_texture_exact(struct blitter_context *blitter,
+                               struct pipe_resource *dst,
+                               unsigned dst_level,
+                               unsigned dstx, unsigned dsty, unsigned dstz,
+                               struct pipe_resource *src,
+                               unsigned src_level,
+                               const struct pipe_box *srcbox)
+{
+   struct blitter_context_priv *ctx = (struct blitter_context_priv*)blitter;
+   struct pipe_context *pipe = ctx->base.pipe;
+   struct pipe_surface dst_templ;
+   struct pipe_sampler_view src_templ, *src_view;
+   struct pipe_box dstbox;
+
+   assert(dst && src);
+   assert(src->target < PIPE_MAX_TEXTURE_TYPES);
+
+   u_box_3d(dstx, dsty, dstz, abs(srcbox->width), abs(srcbox->height),
+            abs(srcbox->depth), &dstbox);
+
+   /* Initialize the surface. */
+   util_blitter_default_dst_texture(&dst_templ, dst, dst_level, dstz);
+
+   /* Initialize the sampler view. */
+   util_blitter_default_src_texture(blitter, &src_templ, src, src_level);
+   src_view = pipe->create_sampler_view(pipe, src, &src_templ);
+
+   /* Get the independent copy shader that uses FragCoord + offset to avoid
+    * interpolation precision issues on large textures (e.g. 16384 wide).
+    * The offset is constant: (src_x - dst_x, src_y - dst_y).
+    */
+   void *copy_fs = blitter_get_fs_texfetch_col_exact(
+      ctx,
+      util_format_linear(src->format),
+      util_format_linear(dst->format),
+      src_view->target);
+
+   /* Set exact mode so blitter_draw_tex overrides texcoords. */
+   ctx->exact_mode = true;
+   ctx->exact_offset_x = (float)(srcbox->x - (int)dstx);
+   ctx->exact_offset_y = (float)(srcbox->y - (int)dsty);
+
+   /* Copy. */
+   util_blitter_blit_generic(blitter, &dst_templ, &dstbox,
+                             src_view, srcbox, src->width0, src->height0,
+                             PIPE_MASK_RGBAZS, PIPE_TEX_FILTER_NEAREST, NULL,
+                             false, false, 0, copy_fs);
+
+   ctx->exact_mode = false;
 
    pipe_sampler_view_reference(&src_view, NULL);
 }
@@ -1824,6 +1947,20 @@ blitter_draw_tex(struct blitter_context_priv *ctx,
    get_texcoords(src, src_width0, src_height0,
                  src_x1, src_y1, src_x2, src_y2, layer, sample,
                  uses_txf, &coord);
+
+   /* In exact mode, override texcoords with constant offset values.
+    * The exact copy shader computes: texel.xy = F2I(gl_FragCoord.xy + tex.xy)
+    * so tex.xy must be (src_x - dst_x, src_y - dst_y) -- constant.
+    * tex.z carries the layer index for array/3D textures.
+    */
+   if (ctx->exact_mode) {
+      coord.texcoord.x1 = ctx->exact_offset_x;
+      coord.texcoord.y1 = ctx->exact_offset_y;
+      coord.texcoord.x2 = ctx->exact_offset_x;
+      coord.texcoord.y2 = ctx->exact_offset_y;
+      /* z is already set by get_texcoords for layer */
+      type = UTIL_BLITTER_ATTRIB_TEXCOORD_XYZW;
+   }
 
    if (src->target == PIPE_TEXTURE_CUBE ||
        src->target == PIPE_TEXTURE_CUBE_ARRAY) {

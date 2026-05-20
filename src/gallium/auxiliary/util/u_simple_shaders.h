@@ -74,7 +74,8 @@ util_make_fragment_tex_shader(struct pipe_context *pipe,
                               enum tgsi_return_type stype,
                               enum tgsi_return_type dtype,
                               bool use_txf,
-                              bool use_persp);
+                              bool use_persp,
+                              bool use_exact);
 
 extern void *
 util_make_fs_blit_zs(struct pipe_context *pipe, unsigned zs_mask,
