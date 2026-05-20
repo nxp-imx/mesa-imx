@@ -1921,6 +1921,32 @@ pan_resource_modifier_convert(struct panfrost_context *ctx,
    }
 }
 
+static void
+panfrost_resource_copy_region(struct pipe_context *pipe,
+                              struct pipe_resource *dst,
+                              unsigned dst_level, unsigned dst_x,
+                              unsigned dst_y, unsigned dst_z,
+                              struct pipe_resource *src, unsigned src_level,
+                              const struct pipe_box *src_box)
+{
+   struct panfrost_context *ctx = pan_context(pipe);
+
+   /* The exact-copy path uses a color-only fragment shader that computes
+    * texel coordinates from gl_FragCoord. It only handles color formats;
+    * depth/stencil copies need the dedicated depth/stencil blit shaders
+    * (which write gl_FragDepth / stencil), so leave exact mode off for ZS
+    * resources to avoid corrupting depth/shadow textures. Depth formats
+    * also do not hit the wide-sRGB interpolation issue this path fixes.
+    */
+   bool use_exact = !util_format_is_depth_or_stencil(src->format) &&
+                    !util_format_is_depth_or_stencil(dst->format);
+
+   ctx->blitter->exact_blit = use_exact;
+   util_resource_copy_region(pipe, dst, dst_level, dst_x, dst_y, dst_z,
+                             src, src_level, src_box);
+   ctx->blitter->exact_blit = false;
+}
+
 /* Validate that an AFBC/AFRC resource may be used as a particular format. If it
  * may not, decompress it on the fly. Failure to do so can produce wrong results
  * or invalid data faults when sampling or rendering to AFBC */
@@ -2606,7 +2632,7 @@ panfrost_resource_context_init(struct pipe_context *pctx)
    pctx->buffer_unmap = u_transfer_helper_transfer_unmap;
    pctx->texture_map = u_transfer_helper_transfer_map;
    pctx->texture_unmap = u_transfer_helper_transfer_unmap;
-   pctx->resource_copy_region = util_resource_copy_region;
+   pctx->resource_copy_region = panfrost_resource_copy_region;
    pctx->blit = panfrost_blit;
    pctx->generate_mipmap = panfrost_generate_mipmap;
    pctx->flush_resource = panfrost_flush_resource;

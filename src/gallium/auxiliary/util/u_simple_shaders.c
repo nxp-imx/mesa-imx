@@ -36,6 +36,7 @@
 
 
 #include "pipe/p_context.h"
+#include "pipe/p_screen.h"
 #include "pipe/p_shader_tokens.h"
 #include "pipe/p_state.h"
 #include "util/u_simple_shaders.h"
@@ -245,7 +246,8 @@ util_make_fragment_tex_shader(struct pipe_context *pipe,
                               enum tgsi_return_type stype,
                               enum tgsi_return_type dtype,
                               bool use_txf,
-                              bool use_persp)
+                              bool use_persp,
+                              bool use_exact)
 {
    struct ureg_program *ureg;
    struct ureg_src sampler;
@@ -274,11 +276,53 @@ util_make_fragment_tex_shader(struct pipe_context *pipe,
 
    temp = ureg_DECL_temporary(ureg);
 
-   if (tex_target == TGSI_TEXTURE_BUFFER)
+   if (tex_target == TGSI_TEXTURE_BUFFER) {
       ureg_TXF(ureg,
                ureg_writemask(temp, TGSI_WRITEMASK_XYZW),
                tex_target, tex, sampler);
-   else
+   } else if (use_exact) {
+      /* Exact mode: use gl_FragCoord + constant offset to compute integer
+       * texel coordinates.  This avoids interpolation precision errors on
+       * some GPUs (e.g., Mali) for large textures.
+       *
+       * The texcoord varying carries constant values (same on all vertices):
+       *   tex.x = offset_x = src_x - dst_x
+       *   tex.y = offset_y = src_y - dst_y
+       *   tex.z = layer (for 3D/array textures)
+       */
+      struct ureg_src pos =
+         pipe->screen->caps.fs_position_is_sysval ?
+            ureg_DECL_system_value(ureg, TGSI_SEMANTIC_POSITION, 0) :
+            ureg_DECL_fs_input(ureg, TGSI_SEMANTIC_POSITION, 0,
+                               TGSI_INTERPOLATE_LINEAR);
+
+      /* temp.xy = F2I(gl_FragCoord.xy + tex.xy) */
+      ureg_ADD(ureg,
+               ureg_writemask(temp, TGSI_WRITEMASK_XY),
+               pos, tex);
+      ureg_F2I(ureg,
+               ureg_writemask(temp, TGSI_WRITEMASK_XY),
+               ureg_src(temp));
+
+      /* For Z coordinate (layer for arrays, depth for 3D):
+       * F2I(tex.z) which is constant per draw call.
+       */
+      if (tex_target == TGSI_TEXTURE_3D ||
+          tex_target == TGSI_TEXTURE_2D_ARRAY ||
+          tex_target == TGSI_TEXTURE_2D_ARRAY_MSAA ||
+          tex_target == TGSI_TEXTURE_1D_ARRAY) {
+         ureg_F2I(ureg,
+                  ureg_writemask(temp, TGSI_WRITEMASK_Z),
+                  ureg_scalar(tex, TGSI_SWIZZLE_Z));
+      } else {
+         ureg_MOV(ureg,
+                  ureg_writemask(temp, TGSI_WRITEMASK_ZW),
+                  ureg_imm1i(ureg, 0));
+      }
+
+      ureg_TXF(ureg, ureg_writemask(temp, TGSI_WRITEMASK_XYZW),
+               tex_target, ureg_src(temp), sampler);
+   } else
       ureg_load_tex(ureg, ureg_writemask(temp, TGSI_WRITEMASK_XYZW), tex, sampler,
                     tex_target, use_txf);
 

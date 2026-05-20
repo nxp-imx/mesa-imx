@@ -67,10 +67,26 @@ panfrost_blit_no_afbc_legalization(struct pipe_context *pipe,
 
    struct panfrost_context *ctx = pan_context(pipe);
 
-   panfrost_blitter_save(ctx, info->render_condition_enable
-                                 ? PAN_RENDER_BLIT_COND
-                                 : PAN_RENDER_BLIT);
-   util_blitter_blit(ctx->blitter, info, NULL);
+   if (ctx->blitter->exact_blit) {
+      panfrost_blitter_save(ctx, PAN_RENDER_BLIT);
+
+      /* Use util_blitter_copy_texture_exact which employs a fragment shader
+       * that computes texel coordinates from gl_FragCoord + constant
+       * offset. This avoids interpolation precision issues on Mali GPUs
+       * for large textures (e.g. 16384 wide).
+       */
+      util_blitter_copy_texture_exact(ctx->blitter,
+                                info->dst.resource, info->dst.level,
+                                info->dst.box.x, info->dst.box.y,
+                                info->dst.box.z,
+                                info->src.resource, info->src.level,
+                                &info->src.box);
+   } else {
+      panfrost_blitter_save(ctx, info->render_condition_enable
+                                    ? PAN_RENDER_BLIT_COND
+                                    : PAN_RENDER_BLIT);
+      util_blitter_blit(ctx->blitter, info, NULL);
+   }
 }
 
 void
