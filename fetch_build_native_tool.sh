@@ -23,10 +23,6 @@ set -e
 # Target sysroot used by llvm-config-target wrapper.
 SDK_TARGET_SYSROOT="/opt/fsl-imx-internal-xwayland/6.18-whinlatter/sysroots/armv8a-poky-linux"
 
-# LLVM version - should match the version in the SDK toolchain
-LLVM_VERSION="21.1.3"
-LLVM_MAJOR="${LLVM_VERSION%%.*}"
-
 # Script directory (mesa-imx root)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -63,11 +59,9 @@ JOBS="${JOBS:-$(nproc)}"
 
 # LLVM GitHub repository
 LLVM_REPO="https://github.com/llvm/llvm-project.git"
-LLVM_BRANCH="release/${LLVM_MAJOR}.x"
 
 # SPIRV-LLVM-Translator repository
 SPIRV_TRANSLATOR_REPO="https://github.com/KhronosGroup/SPIRV-LLVM-Translator.git"
-SPIRV_TRANSLATOR_BRANCH="llvm_release_${LLVM_MAJOR}0"
 
 show_help() {
     cat <<EOF
@@ -103,6 +97,29 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+#==============================================================================
+# Auto-detect LLVM version from target sysroot
+#==============================================================================
+
+LLVM_CONFIG_DIR="${SDK_TARGET_SYSROOT}/usr/include/llvm/Config"
+if [[ ! -d "${LLVM_CONFIG_DIR}" ]]; then
+    echo "ERROR: Cannot find directory ${LLVM_CONFIG_DIR}"
+    echo "Ensure SDK_TARGET_SYSROOT is correct and LLVM headers are installed."
+    exit 1
+fi
+
+LLVM_VERSION="$(grep -rh '#define LLVM_VERSION_STRING' "${LLVM_CONFIG_DIR}/" 2>/dev/null | head -1 | sed 's/.*"\(.*\)".*/\1/')"
+if [[ -z "${LLVM_VERSION}" ]]; then
+    echo "ERROR: Failed to find LLVM_VERSION_STRING in any file under ${LLVM_CONFIG_DIR}/"
+    exit 1
+fi
+
+LLVM_MAJOR="${LLVM_VERSION%%.*}"
+LLVM_BRANCH="release/${LLVM_MAJOR}.x"
+SPIRV_TRANSLATOR_BRANCH="llvm_release_${LLVM_MAJOR}0"
+
+echo "Auto-detected LLVM version: ${LLVM_VERSION} (major: ${LLVM_MAJOR})"
 
 echo "LLVM ${LLVM_VERSION} + SPIRV-LLVM-Translator Native Build Script"
 echo "=========================================="
