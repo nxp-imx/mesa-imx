@@ -42,14 +42,33 @@ BUILD_TYPE="release"
 ENABLE_ASAN=0
 ENABLE_TSAN=0
 CLEAN_BUILD=0
+NATIVE_TOOL_PATH=""
+SDK_ENV_SCRIPT=""
 
 show_help() {
-    sed -n '/^# Usage:/,/^#====/p' "$0" | grep '^#' | sed 's/^# \?//'
+    cat <<EOF
+Usage:
+  ./build_mesa_cross.sh --sdk-env <PATH> [OPTIONS]
+
+Options:
+  --sdk-env PATH          Path to SDK environment-setup script (required)
+                          e.g. /opt/fsl-imx-.../environment-setup-armv8a-poky-linux
+  --debug                 Build with debug symbols and no optimization
+  --asan                  Enable AddressSanitizer (requires libasan on target)
+  --tsan                  Enable ThreadSanitizer (requires libtsan on target)
+  --clean                 Clean build directory before building
+  --native-path PATH      Root directory of portable native tools
+  --help, -h              Show this help message
+EOF
     exit 0
 }
 
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --sdk-env)
+            SDK_ENV_SCRIPT="$2"
+            shift 2
+            ;;
         --debug)
             BUILD_TYPE="debug"
             shift
@@ -65,6 +84,10 @@ while [[ $# -gt 0 ]]; do
         --clean)
             CLEAN_BUILD=1
             shift
+            ;;
+        --native-path)
+            NATIVE_TOOL_PATH="$2"
+            shift 2
             ;;
         --help|-h)
             show_help
@@ -83,14 +106,27 @@ if [[ ${ENABLE_ASAN} -eq 1 && ${ENABLE_TSAN} -eq 1 ]]; then
     exit 1
 fi
 
+if [[ -z "${SDK_ENV_SCRIPT}" ]]; then
+    echo "ERROR: --sdk-env is required."
+    echo "Use --help for usage information."
+    exit 1
+fi
+
+if [[ ! -f "${SDK_ENV_SCRIPT}" ]]; then
+    echo "ERROR: SDK environment script not found: ${SDK_ENV_SCRIPT}"
+    exit 1
+fi
+
 #==============================================================================
 # Configuration
 #==============================================================================
-SDK_PATH="/opt/fsl-imx-internal-xwayland/6.18-whinlatter"
+SDK_PATH="$(dirname "${SDK_ENV_SCRIPT}")"
 
 MESA_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LLVM_NATIVE_PATH="${MESA_SRC}/build_native/llvm_native/install"
-MESA_NATIVE_DIR="${MESA_SRC}/build_native/mesa_native"
+if [[ -z "${NATIVE_TOOL_PATH}" ]]; then
+    NATIVE_TOOL_PATH="${MESA_SRC}/build_native/native_tool"
+fi
+
 BUILD_DIR="${MESA_SRC}/build"
 # Install prefix on target system (not local path)
 # Libraries will be installed to DESTDIR + PREFIX
@@ -99,6 +135,23 @@ DESTDIR="${MESA_SRC}/install"
 JOBS="${JOBS:-$(nproc)}"
 CROSS_FILE="${MESA_SRC}/aarch64-poky-linux.cross"
 HOST_PKG_CONFIG="/usr/bin/pkg-config"
+
+LLVM_NATIVE_PATH="${NATIVE_TOOL_PATH}/llvm"
+MESA_NATIVE_ROOT="${NATIVE_TOOL_PATH}/mesa"
+MESA_NATIVE_BIN_DIRS="${NATIVE_TOOL_PATH}/mesa/bin"
+
+if [[ ! -f "${LLVM_NATIVE_PATH}/bin/llvm-config-target" ]] || \
+   [[ ! -f "${MESA_NATIVE_ROOT}/bin/mesa_clc" ]] || \
+   [[ ! -f "${MESA_NATIVE_ROOT}/bin/vtn_bindgen2" ]] || \
+   [[ ! -f "${MESA_NATIVE_ROOT}/bin/panfrost_compile" ]]; then
+    echo "ERROR: Native tools not found under ${NATIVE_TOOL_PATH}"
+    echo "Expected layout:"
+    echo "  ${NATIVE_TOOL_PATH}/llvm/bin/llvm-config-target"
+    echo "  ${NATIVE_TOOL_PATH}/mesa/bin/{mesa_clc, vtn_bindgen2, panfrost_compile}"
+    echo ""
+    echo "Run ./fetch_build_native_tool.sh first to build native tools."
+    exit 1
+fi
 
 # Clean build if requested
 if [[ ${CLEAN_BUILD} -eq 1 ]]; then
@@ -114,6 +167,7 @@ SANITIZER_STR="none"
 echo "Mesa Cross-Compilation Script"
 echo "=========================================="
 echo "SDK_PATH:         ${SDK_PATH}"
+echo "NATIVE_TOOL_PATH: ${NATIVE_TOOL_PATH}"
 echo "LLVM_NATIVE_PATH: ${LLVM_NATIVE_PATH}"
 echo "BUILD_DIR:        ${BUILD_DIR}"
 echo "INSTALL_PREFIX:   ${INSTALL_PREFIX}"
@@ -123,13 +177,6 @@ echo "SANITIZER:        ${SANITIZER_STR}"
 echo "JOBS:             ${JOBS}"
 echo "=========================================="
 
-# Verify native tools exist
-if [[ ! -f "${MESA_NATIVE_DIR}/src/compiler/clc/mesa_clc" ]] || \
-   [[ ! -f "${MESA_NATIVE_DIR}/src/compiler/spirv/vtn_bindgen2" ]] || \
-   [[ ! -f "${MESA_NATIVE_DIR}/src/panfrost/clc/panfrost_compile" ]]; then
-    echo "ERROR: Native tools not found. Run ./fetch_build_native_tool.sh first."
-    exit 1
-fi
 
 #==============================================================================
 # Step 1: Cross-compile Mesa
@@ -206,7 +253,7 @@ setup_cross_env() {
     # Note: SDK script checks LD_LIBRARY_PATH and returns 1 if set, so unset it temporarily
     local SAVED_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
     unset LD_LIBRARY_PATH
-    source "${SDK_PATH}/environment-setup-armv8a-poky-linux"
+    source "${SDK_ENV_SCRIPT}"
     if [[ -n "${SAVED_LD_LIBRARY_PATH}" ]]; then
         export LD_LIBRARY_PATH="${SAVED_LD_LIBRARY_PATH}"
     fi
@@ -215,7 +262,7 @@ setup_cross_env() {
     # Keep these as-is - the cross file will use them
 
     # Add native tools and LLVM to PATH
-    export PATH="${MESA_NATIVE_DIR}/src/compiler/clc:${MESA_NATIVE_DIR}/src/compiler/spirv:${MESA_NATIVE_DIR}/src/panfrost/clc:${LLVM_NATIVE_PATH}/bin:${PATH}"
+    export PATH="${MESA_NATIVE_BIN_DIRS}:${LLVM_NATIVE_PATH}/bin:${PATH}"
 
     # Native tools need LD_LIBRARY_PATH to find libLLVM.so
     export LD_LIBRARY_PATH="${LLVM_NATIVE_PATH}/lib:${LD_LIBRARY_PATH:-}"

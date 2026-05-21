@@ -17,11 +17,11 @@
 set -e
 
 #==============================================================================
-# User Configuration - Modify these paths as needed
+# Command line parsing
 #==============================================================================
 
-# SDK path for cross-compilation (used to generate llvm-config-target wrapper)
-SDK_PATH="/opt/fsl-imx-internal-xwayland/6.18-whinlatter"
+# Target sysroot used by llvm-config-target wrapper.
+SDK_TARGET_SYSROOT="/opt/fsl-imx-internal-xwayland/6.18-whinlatter/sysroots/armv8a-poky-linux"
 
 # LLVM version - should match the version in the SDK toolchain
 LLVM_VERSION="21.1.3"
@@ -32,24 +32,31 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Native workspace root under mesa-imx/build_native
 NATIVE_ROOT_DIR="${SCRIPT_DIR}/build_native"
+NATIVE_OUTPUT_DIR="${NATIVE_ROOT_DIR}/native_tool"
 
-# LLVM source and build directories under mesa-imx/build_native/llvm_native
-LLVM_BUILD_DIR="${NATIVE_ROOT_DIR}/llvm_native"
-LLVM_SRC_DIR="${LLVM_BUILD_DIR}"
+# LLVM source/build workspace under mesa-imx/build_native/llvm_native
+LLVM_WORK_DIR="${NATIVE_ROOT_DIR}/llvm_native"
+LLVM_SRC_DIR="${LLVM_WORK_DIR}/src"
+LLVM_BUILD_DIR="${LLVM_WORK_DIR}/build"
 LLVM_REPO_DIR="${LLVM_SRC_DIR}/llvm-project"
 SPIRV_TRANSLATOR_SRC="${LLVM_SRC_DIR}/SPIRV-LLVM-Translator"
-SPIRV_TRANSLATOR_BUILD="${LLVM_SRC_DIR}/build_spirv_translator"
+SPIRV_TRANSLATOR_BUILD="${LLVM_WORK_DIR}/build_spirv_translator"
 
 # libclc build directory
-LIBCLC_BUILD="${LLVM_SRC_DIR}/build_libclc"
+LIBCLC_BUILD="${LLVM_WORK_DIR}/build_libclc"
 
 # SPIRV-Tools source and build directories
 SPIRV_TOOLS_SRC="${LLVM_SRC_DIR}/SPIRV-Tools"
-SPIRV_TOOLS_BUILD="${LLVM_SRC_DIR}/build_spirv_tools"
+SPIRV_TOOLS_BUILD="${LLVM_WORK_DIR}/build_spirv_tools"
 SPIRV_HEADERS_SRC="${LLVM_SRC_DIR}/SPIRV-Headers"
 
 # Install directory (LLVM, libclc, SPIRV-LLVM-Translator, SPIRV-Tools installed together)
-INSTALL_PREFIX="${LLVM_BUILD_DIR}/install"
+INSTALL_PREFIX="${NATIVE_OUTPUT_DIR}/llvm"
+
+# Mesa native tools workspace and portable install directory
+MESA_NATIVE_ROOT="${NATIVE_ROOT_DIR}/mesa_native"
+MESA_NATIVE_BUILD_DIR="${MESA_NATIVE_ROOT}/build"
+MESA_NATIVE_INSTALL_DIR="${NATIVE_OUTPUT_DIR}/mesa"
 
 # Parallel jobs
 JOBS="${JOBS:-$(nproc)}"
@@ -62,12 +69,50 @@ LLVM_BRANCH="release/${LLVM_MAJOR}.x"
 SPIRV_TRANSLATOR_REPO="https://github.com/KhronosGroup/SPIRV-LLVM-Translator.git"
 SPIRV_TRANSLATOR_BRANCH="llvm_release_${LLVM_MAJOR}0"
 
+show_help() {
+    cat <<EOF
+Usage: ./fetch_build_native_tool.sh [OPTIONS]
+
+Build host-side LLVM and Mesa native tools for Mesa cross-compilation.
+
+Options:
+  --sdk-target-sysroot PATH    Target sysroot used by llvm-config-target
+  --jobs N                     Number of parallel build jobs
+  --help, -h                   Show this help message
+EOF
+    exit 0
+}
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --sdk-target-sysroot)
+            SDK_TARGET_SYSROOT="$2"
+            shift 2
+            ;;
+        --jobs)
+            JOBS="$2"
+            shift 2
+            ;;
+        --help|-h)
+            show_help
+            ;;
+        *)
+            echo "Unknown option: $1"
+            echo "Use --help for usage information."
+            exit 1
+            ;;
+    esac
+done
+
 echo "LLVM ${LLVM_VERSION} + SPIRV-LLVM-Translator Native Build Script"
 echo "=========================================="
+echo "SDK_TARGET_SYSROOT:     ${SDK_TARGET_SYSROOT}"
 echo "LLVM_SRC_DIR:           ${LLVM_SRC_DIR}"
 echo "LLVM_BUILD_DIR:         ${LLVM_BUILD_DIR}"
 echo "SPIRV_TRANSLATOR_SRC:   ${SPIRV_TRANSLATOR_SRC}"
 echo "INSTALL_PREFIX:         ${INSTALL_PREFIX}"
+echo "MESA_NATIVE_BUILD_DIR:  ${MESA_NATIVE_BUILD_DIR}"
+echo "MESA_NATIVE_INSTALL_DIR:${MESA_NATIVE_INSTALL_DIR}"
 echo "LLVM_BRANCH:            ${LLVM_BRANCH}"
 echo "SPIRV_TRANSLATOR_BRANCH: ${SPIRV_TRANSLATOR_BRANCH}"
 echo "JOBS:                   ${JOBS}"
@@ -269,7 +314,6 @@ echo "Step 6: Generating llvm-config wrapper for cross-compilation"
 echo "========================================"
 
 generate_llvm_config_wrapper() {
-    local SDK_TARGET_SYSROOT="${SDK_PATH}/sysroots/armv8a-poky-linux"
     local LLVM_VER="${LLVM_VERSION}"
     local LLVM_PREFIX="${SDK_TARGET_SYSROOT}/usr"
     local LLVM_CONFIG_WRAPPER="${INSTALL_PREFIX}/bin/llvm-config-target"
@@ -352,20 +396,18 @@ echo "========================================"
 echo "Step 8: Building Mesa native tools"
 echo "========================================"
 
-# Mesa native build directory under mesa-imx/build_native/mesa_native
-BUILD_NATIVE_DIR="${NATIVE_ROOT_DIR}/mesa_native"
 LLVM_NATIVE_PATH="${INSTALL_PREFIX}"
 
-if [[ -f "${BUILD_NATIVE_DIR}/src/compiler/clc/mesa_clc" ]] && \
-   [[ -f "${BUILD_NATIVE_DIR}/src/compiler/spirv/vtn_bindgen2" ]] && \
-   [[ -f "${BUILD_NATIVE_DIR}/src/panfrost/clc/panfrost_compile" ]]; then
+if [[ -f "${MESA_NATIVE_INSTALL_DIR}/bin/mesa_clc" ]] && \
+   [[ -f "${MESA_NATIVE_INSTALL_DIR}/bin/vtn_bindgen2" ]] && \
+   [[ -f "${MESA_NATIVE_INSTALL_DIR}/bin/panfrost_compile" ]]; then
     echo "Native tools already exist, skipping"
 else
-    mkdir -p "${BUILD_NATIVE_DIR}"
+    mkdir -p "${MESA_NATIVE_BUILD_DIR}" "${MESA_NATIVE_INSTALL_DIR}/bin"
 
     # Create llvm-config wrapper that handles shared-only LLVM builds
     # The real llvm-config returns build paths instead of install paths, so we fix that here
-    LLVM_CONFIG_WRAPPER="${BUILD_NATIVE_DIR}/llvm-config"
+    LLVM_CONFIG_WRAPPER="${MESA_NATIVE_BUILD_DIR}/llvm-config"
     LLVM_PREFIX="${LLVM_NATIVE_PATH}"
     LLVM_LIBDIR="${LLVM_NATIVE_PATH}/lib"
     LLVM_INCLUDEDIR="${LLVM_NATIVE_PATH}/include"
@@ -409,7 +451,7 @@ LLVMCFG_EOF
 
     # Setup native build environment
     export LLVM_CONFIG="${LLVM_CONFIG_WRAPPER}"
-    export PATH="${BUILD_NATIVE_DIR}:${LLVM_NATIVE_PATH}/bin:${PATH}"
+    export PATH="${MESA_NATIVE_BUILD_DIR}:${LLVM_NATIVE_PATH}/bin:${PATH}"
     export LD_LIBRARY_PATH="${LLVM_NATIVE_PATH}/lib:${LD_LIBRARY_PATH:-}"
     export PKG_CONFIG_PATH="${LLVM_NATIVE_PATH}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
     export CMAKE_PREFIX_PATH="${LLVM_NATIVE_PATH}/lib/cmake:${CMAKE_PREFIX_PATH:-}"
@@ -421,11 +463,11 @@ LLVMCFG_EOF
     echo "LLVM_CONFIG: ${LLVM_CONFIG}"
     echo "LLVM Version: $(${LLVM_CONFIG} --version 2>/dev/null || echo 'not found')"
 
-    if [[ ! -f "${BUILD_NATIVE_DIR}/build.ninja" ]]; then
+    if [[ ! -f "${MESA_NATIVE_BUILD_DIR}/build.ninja" ]]; then
         echo "Configuring native tools..."
         cd "${SCRIPT_DIR}"
-        meson setup "${BUILD_NATIVE_DIR}" \
-            -Dprefix="${BUILD_NATIVE_DIR}/install" \
+        meson setup "${MESA_NATIVE_BUILD_DIR}" \
+            -Dprefix="${MESA_NATIVE_INSTALL_DIR}" \
             -Dmesa-clc=enabled \
             -Dinstall-mesa-clc=true \
             -Dgallium-drivers=panfrost \
@@ -443,7 +485,14 @@ LLVMCFG_EOF
     fi
 
     echo "Building native tools (mesa_clc, vtn_bindgen2, panfrost_compile)..."
-    ninja -C "${BUILD_NATIVE_DIR}" -j"${JOBS}" src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 src/panfrost/clc/panfrost_compile
+    ninja -C "${MESA_NATIVE_BUILD_DIR}" -j"${JOBS}" src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 src/panfrost/clc/panfrost_compile
+
+    cp "${MESA_NATIVE_BUILD_DIR}/src/compiler/clc/mesa_clc" \
+       "${MESA_NATIVE_INSTALL_DIR}/bin/mesa_clc"
+    cp "${MESA_NATIVE_BUILD_DIR}/src/compiler/spirv/vtn_bindgen2" \
+       "${MESA_NATIVE_INSTALL_DIR}/bin/vtn_bindgen2"
+    cp "${MESA_NATIVE_BUILD_DIR}/src/panfrost/clc/panfrost_compile" \
+       "${MESA_NATIVE_INSTALL_DIR}/bin/panfrost_compile"
 fi
 
 #==============================================================================
@@ -456,7 +505,8 @@ echo "Native tools build complete!"
 echo "=========================================="
 echo ""
 echo "LLVM install directory: ${INSTALL_PREFIX}"
-echo "Mesa native tools: ${BUILD_NATIVE_DIR}"
+echo "Mesa native build directory: ${MESA_NATIVE_BUILD_DIR}"
+echo "Portable native tool output: ${NATIVE_OUTPUT_DIR}"
 echo ""
 echo "Now run:"
-echo "  ./build_mesa_cross.sh"
+echo "  ./build_mesa_cross.sh --sdk-env ENV_FILE"
