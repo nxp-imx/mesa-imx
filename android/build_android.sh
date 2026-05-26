@@ -5,9 +5,11 @@
 
 set -e
 
-compiler_build_dir="`pwd`/build-compiler"
+android_intermediates_dir=$(dirname $(realpath $0))
+mesa_home_dir=$(dirname $android_intermediates_dir)
+compiler_build_dir="${android_intermediates_dir}/build-compiler"
 compiler_install_dir="/tmp/mesa-compiler"
-driver_build_dir="`pwd`/build-android"
+driver_build_dir="${android_intermediates_dir}/build-android"
 cross_file="$ANDROID_PRODUCT_OUT/obj/MESON_MESA3D_GEN/aosp_cross"
 mesa_prebuilts="$ANDROID_BUILD_TOP/vendor/nxp/fsl-proprietary/gpu-mesa"
 spirv_tools_path="/opt/spirv-tools-2024.1"
@@ -21,7 +23,7 @@ Usage:
 ./${bn} <command> [options]
 
 Typical Usage for clean and full build:
-./${bn} -deps && ${bn} -full
+./${bn} -deps && ./${bn} -full
 Typical Usage for Mesa driver build:
 ./${bn} -build driver
 
@@ -146,7 +148,7 @@ function auto_commit()
 {
     COMMIT_ID=`git rev-parse HEAD`
     COMMIT_BRANCH=`git rev-parse --abbrev-ref HEAD`
-    TEMP_FILE=`pwd`/temp.txt
+    TEMP_FILE=${android_intermediates_dir}/temp.txt
     git log -1 --pretty='%B' > ${TEMP_FILE}
     sed -i "s/Change-Id:.*//g" ${TEMP_FILE}
     sed -i "s/Reviewed-by:.*//g" ${TEMP_FILE}
@@ -263,6 +265,7 @@ function main()
         help; exit 1;
     fi
 
+    cd ${mesa_home_dir}
     case "$1" in
         -h|-help)   help ;;
         -config|-build)
