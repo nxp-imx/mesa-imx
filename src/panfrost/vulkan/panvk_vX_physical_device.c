@@ -86,7 +86,9 @@ panvk_per_arch(get_physical_device_extensions)(
       .KHR_maintenance6 = has_vk1_1,
       .KHR_maintenance7 = has_vk1_1,
       .KHR_maintenance8 = has_vk1_1,
-      .KHR_maintenance9 = true,
+      .KHR_maintenance9 =
+         !(device->model->gpu_prod_id == PAN_PROD_ID(10, 12, 4) &&
+           device->model->gpu_variant == 1),
       .KHR_map_memory2 = true,
       .KHR_multiview = true,
       .KHR_pipeline_binary = true,
@@ -484,7 +486,8 @@ panvk_per_arch(get_physical_device_features)(
       .maintenance8 = true,
 
       /* VK_KHR_maintenance9 */
-      .maintenance9 = true,
+      .maintenance9 = !(device->model->gpu_prod_id == PAN_PROD_ID(10, 12, 4) &&
+                        device->model->gpu_variant == 1),
 
       /* VK_KHR_internally_synchronized_queues */
       .internallySynchronizedQueues = true,
