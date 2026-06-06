@@ -656,7 +656,7 @@ ir_validate::visit_leave(ir_expression *ir)
       break;
    case ir_unop_f2f16:
    case ir_unop_f2fmp:
-      assert(glsl_type_is_float(ir->operands[0]->type));
+      assert(glsl_type_is_float_16_32(ir->operands[0]->type));
       assert(ir->type->base_type == GLSL_TYPE_FLOAT16);
       break;
    case ir_unop_i2i:
@@ -670,11 +670,11 @@ ir_validate::visit_leave(ir_expression *ir)
       assert(ir->type->base_type != ir->operands[0]->type->base_type);
       break;
    case ir_unop_i2imp:
-      assert(ir->operands[0]->type->base_type == GLSL_TYPE_INT);
+      assert(glsl_type_is_int_16_32(ir->operands[0]->type));
       assert(ir->type->base_type == GLSL_TYPE_INT16);
       break;
    case ir_unop_u2ump:
-      assert(ir->operands[0]->type->base_type == GLSL_TYPE_UINT);
+      assert(glsl_type_is_uint_16_32(ir->operands[0]->type));
       assert(ir->type->base_type == GLSL_TYPE_UINT16);
       break;
    case ir_unop_d2i:
