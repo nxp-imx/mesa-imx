@@ -2243,16 +2243,34 @@ nir_visitor::visit(ir_expression *ir)
    }
 
    case ir_unop_f2fmp: {
+      /* If source is already 16-bit or 8-bit, f2fmp is a no-op.
+       * This can happen when mediump variables are lowered to float16_t
+       * before this pass runs.
+       */
+      if (srcs[0]->bit_size <= 16) {
+         result = srcs[0];
+         break;
+      }
       result = nir_build_alu(&b, nir_op_f2fmp, srcs[0], NULL, NULL, NULL);
       break;
    }
 
    case ir_unop_i2imp: {
+      /* Same as f2fmp */
+      if (srcs[0]->bit_size <= 16) {
+         result = srcs[0];
+         break;
+      }
       result = nir_build_alu(&b, nir_op_i2imp, srcs[0], NULL, NULL, NULL);
       break;
    }
 
    case ir_unop_u2ump: {
+      /* Same as f2fmp */
+      if (srcs[0]->bit_size <= 16) {
+         result = srcs[0];
+         break;
+      }
       result = nir_build_alu(&b, nir_op_i2imp, srcs[0], NULL, NULL, NULL);
       break;
    }
