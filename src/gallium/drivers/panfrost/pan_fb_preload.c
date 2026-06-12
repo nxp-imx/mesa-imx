@@ -445,12 +445,29 @@ pan_preload_get_shader(struct pan_fb_preload_cache *cache,
    nir_builder b = nir_builder_init_simple_shader(
       MESA_SHADER_FRAGMENT, compiler_options, "pan_preload(%s)", sig);
 
-   nir_def *barycentric = nir_load_barycentric(
-      &b, nir_intrinsic_load_barycentric_pixel, INTERP_MODE_SMOOTH);
-   nir_def *coord = nir_load_interpolated_input(
-      &b, coord_comps, 32, barycentric, nir_imm_int(&b, 0),
-      .base = attr_hw_index(0), .dest_type = nir_type_float32,
-      .io_semantics.location = VARYING_SLOT_VAR0, .io_semantics.num_slots = 1);
+   nir_def *frag_coord = nir_load_frag_coord(&b);
+   nir_def *varying_coord = NULL;
+
+   if (coord_comps > 2) {
+      nir_def *barycentric = nir_load_barycentric(
+         &b, nir_intrinsic_load_barycentric_pixel, INTERP_MODE_SMOOTH);
+      varying_coord = nir_load_interpolated_input(
+         &b, coord_comps, 32, barycentric, nir_imm_int(&b, 0),
+         .base = attr_hw_index(0), .dest_type = nir_type_float32,
+         .io_semantics.location = VARYING_SLOT_VAR0,
+         .io_semantics.num_slots = 1);
+   }
+
+   nir_def *coord_chan[4] = {
+      nir_channel(&b, frag_coord, 0),
+      nir_channel(&b, frag_coord, 1),
+      varying_coord ? nir_channel(&b, varying_coord, 2)
+                    : nir_imm_float(&b, 0.0f),
+      varying_coord ? nir_channel(&b, varying_coord, 3)
+                    : nir_imm_float(&b, 0.0f),
+   };
+
+   nir_def *coord = nir_vec(&b, coord_chan, coord_comps);
 
    unsigned active_count = 0;
    for (unsigned i = 0; i < ARRAY_SIZE(key->surfaces); i++) {
