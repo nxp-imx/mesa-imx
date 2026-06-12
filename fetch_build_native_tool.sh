@@ -12,12 +12,35 @@
 #
 # After running this script, run ./build_mesa_cross.sh to cross-compile Mesa.
 #
+# The script is organized into independent "components":
+#   llvm, spirv-translator, spirv-tools, libclc, mesa
+# and two "phases":
+#   fetch  -> clone/update sources
+#   build  -> configure + compile + install
+#
+# Typical workflows:
+#   # First time (default): fetch everything and build everything
+#   ./fetch_build_native_tool.sh
+#
+#   # If edited source, rebuild without fetching (incremental):
+#   ./fetch_build_native_tool.sh --no-fetch
+#
+#   # Only fetch sources, do not build:
+#   ./fetch_build_native_tool.sh --no-build
+#
+#   # Only rebuild LLVM and the mesa native tools (no fetch):
+#   ./fetch_build_native_tool.sh --no-fetch --comp llvm,mesa
+#
+#   # Wipe libclc build dir first, then rebuild only libclc:
+#   ./fetch_build_native_tool.sh --no-fetch --clean --comp libclc
+#
 #==============================================================================
+
 
 set -e
 
 #==============================================================================
-# Command line parsing
+# Paths and configuration
 #==============================================================================
 
 # Target sysroot used by llvm-config-target wrapper.
@@ -41,6 +64,12 @@ SPIRV_TRANSLATOR_BUILD="${LLVM_WORK_DIR}/build_spirv_translator"
 # libclc build directory
 LIBCLC_BUILD="${LLVM_WORK_DIR}/build_libclc"
 
+# Destination for the libclc SPIR-V outputs, matching build_mesa_cross.sh
+# staging layout (DESTDIR=${SCRIPT_DIR}/install, prefix=/usr). The cross build
+# then deploys install/usr/* onto the target rootfs.
+CLC_INSTALL_DIR="${SCRIPT_DIR}/install/usr/share/clc"
+
+
 # SPIRV-Tools source and build directories
 SPIRV_TOOLS_SRC="${LLVM_SRC_DIR}/SPIRV-Tools"
 SPIRV_TOOLS_BUILD="${LLVM_WORK_DIR}/build_spirv_tools"
@@ -63,18 +92,86 @@ LLVM_REPO="https://github.com/llvm/llvm-project.git"
 # SPIRV-LLVM-Translator repository
 SPIRV_TRANSLATOR_REPO="https://github.com/KhronosGroup/SPIRV-LLVM-Translator.git"
 
+#==============================================================================
+# Component / phase control (defaults)
+#==============================================================================
+
+# Known components, in build order.
+ALL_COMPONENTS="llvm spirv-translator spirv-tools libclc mesa"
+
+# Empty SELECTED_COMPONENTS means "all components".
+SELECTED_COMPONENTS=""
+
+# Phase toggles. By default both phases run; --no-fetch / --no-build skip one.
+DO_FETCH=1
+DO_BUILD=1
+
+# Remove the build directory of each selected component before building it.
+DO_CLEAN=0
+
+#==============================================================================
+# Command line parsing
+#==============================================================================
+
 show_help() {
     cat <<EOF
 Usage: ./fetch_build_native_tool.sh [OPTIONS]
 
 Build host-side LLVM and Mesa native tools for Mesa cross-compilation.
 
-Options:
-  --sdk-target-sysroot PATH    Target sysroot used by llvm-config-target
-  --jobs N                     Number of parallel build jobs
-  --help, -h                   Show this help message
+Supported components (default: all, processed in this build order):
+  llvm               Native LLVM + clang
+  spirv-translator   SPIRV-LLVM-Translator
+  spirv-tools        SPIRV-Tools (+ SPIRV-Headers)
+  libclc             libclc (built from the LLVM checkout)
+  mesa               Mesa native tools (mesa_clc, vtn_bindgen2, panfrost_compile)
+
+Component selection:
+  --comp LIST                 Comma/space separated subset of components to act on
+                              (e.g. --comp llvm,mesa). Default: all.
+
+Phase control (default: run both fetch and build):
+  --no-fetch                  Skip the fetch phase; build on the existing checkout
+  --no-build                  Skip the build phase (only fetch sources)
+
+Build modifiers:
+  --clean                     Remove the build directory of each selected
+                              component before building (then build fresh).
+                              Without --clean, builds are incremental.
+
+Other:
+  --sdk-target-sysroot PATH   Target sysroot used by llvm-config-target
+  --jobs N                    Number of parallel build jobs (default: nproc)
+  --help, -h                  Show this help message
+
+Notes:
+  * Without --clean, the build phase is incremental (ninja only recompiles
+    changed sources), so editing LLVM source and re-running --no-fetch is fast.
 EOF
+
     exit 0
+}
+
+# Normalize a comma/space separated component list and validate entries.
+set_selected_components() {
+    local raw="$1"
+    local normalized=""
+    raw="${raw//,/ }"
+    local c known
+    for c in ${raw}; do
+        known=0
+        local k
+        for k in ${ALL_COMPONENTS}; do
+            [[ "${k}" == "${c}" ]] && known=1
+        done
+        if [[ ${known} -eq 0 ]]; then
+            echo "ERROR: Unknown component '${c}'."
+            echo "Valid components: ${ALL_COMPONENTS}"
+            exit 1
+        fi
+        normalized="${normalized} ${c}"
+    done
+    SELECTED_COMPONENTS="${normalized# }"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -87,6 +184,22 @@ while [[ $# -gt 0 ]]; do
             JOBS="$2"
             shift 2
             ;;
+        --comp)
+            set_selected_components "$2"
+            shift 2
+            ;;
+        --no-fetch)
+            DO_FETCH=0
+            shift
+            ;;
+        --no-build)
+            DO_BUILD=0
+            shift
+            ;;
+        --clean)
+            DO_CLEAN=1
+            shift
+            ;;
         --help|-h)
             show_help
             ;;
@@ -97,6 +210,47 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# Returns 0 if the given component should be acted on.
+
+component_selected() {
+    local c="$1"
+    if [[ -z "${SELECTED_COMPONENTS}" ]]; then
+        return 0
+    fi
+    local s
+    for s in ${SELECTED_COMPONENTS}; do
+        [[ "${s}" == "${c}" ]] && return 0
+    done
+    return 1
+}
+
+# Remove a component's build directory (used by --clean before building).
+clean_build_dir() {
+    local c="$1"
+    case "${c}" in
+        llvm)
+            echo "Clean: removing LLVM build dir ${LLVM_BUILD_DIR}"
+            rm -rf "${LLVM_BUILD_DIR}"
+            ;;
+        spirv-translator)
+            echo "Clean: removing SPIRV-LLVM-Translator build dir ${SPIRV_TRANSLATOR_BUILD}"
+            rm -rf "${SPIRV_TRANSLATOR_BUILD}"
+            ;;
+        spirv-tools)
+            echo "Clean: removing SPIRV-Tools build dir ${SPIRV_TOOLS_BUILD}"
+            rm -rf "${SPIRV_TOOLS_BUILD}"
+            ;;
+        libclc)
+            echo "Clean: removing libclc build dir ${LIBCLC_BUILD}"
+            rm -rf "${LIBCLC_BUILD}"
+            ;;
+        mesa)
+            echo "Clean: removing Mesa native build dir ${MESA_NATIVE_BUILD_DIR}"
+            rm -rf "${MESA_NATIVE_BUILD_DIR}"
+            ;;
+    esac
+}
 
 #==============================================================================
 # Auto-detect LLVM version from target sysroot
@@ -133,208 +287,290 @@ echo "MESA_NATIVE_INSTALL_DIR:${MESA_NATIVE_INSTALL_DIR}"
 echo "LLVM_BRANCH:            ${LLVM_BRANCH}"
 echo "SPIRV_TRANSLATOR_BRANCH: ${SPIRV_TRANSLATOR_BRANCH}"
 echo "JOBS:                   ${JOBS}"
+echo "------------------------------------------"
+echo "Components:             ${SELECTED_COMPONENTS:-all (${ALL_COMPONENTS})}"
+echo "Fetch phase:            $([[ ${DO_FETCH} -eq 1 ]] && echo on || echo off)"
+echo "Build phase:            $([[ ${DO_BUILD} -eq 1 ]] && echo on || echo off)"
+echo "Clean before build:     $([[ ${DO_CLEAN} -eq 1 ]] && echo yes || echo no)"
 echo "=========================================="
 
 #==============================================================================
 # Step 1: Fetch sources
 #==============================================================================
 
-echo "========================================"
-echo "Step 1a: Fetching LLVM ${LLVM_VERSION} source"
-echo "========================================"
+fetch_llvm() {
+    echo "========================================"
+    echo "Fetch: LLVM ${LLVM_VERSION} source"
+    echo "========================================"
+    if [[ -d "${LLVM_REPO_DIR}/.git" ]]; then
+        echo "LLVM source directory exists, skipping clone"
+    else
+        echo "Cloning LLVM repository..."
+        mkdir -p "${LLVM_SRC_DIR}"
+        git clone --depth 1 --branch "${LLVM_BRANCH}" "${LLVM_REPO}" "${LLVM_REPO_DIR}"
+    fi
+}
 
-if [[ -d "${LLVM_REPO_DIR}/.git" ]]; then
-    echo "LLVM source directory exists, skipping clone"
+fetch_spirv_translator() {
+    echo "========================================"
+    echo "Fetch: SPIRV-LLVM-Translator source"
+    echo "========================================"
+    if [[ -d "${SPIRV_TRANSLATOR_SRC}/.git" ]]; then
+        echo "SPIRV-LLVM-Translator source exists, updating..."
+        cd "${SPIRV_TRANSLATOR_SRC}"
+        git fetch origin
+        git checkout "${SPIRV_TRANSLATOR_BRANCH}" || git checkout -b "${SPIRV_TRANSLATOR_BRANCH}" "origin/${SPIRV_TRANSLATOR_BRANCH}"
+        git pull origin "${SPIRV_TRANSLATOR_BRANCH}" || true
+    else
+        echo "Cloning SPIRV-LLVM-Translator repository..."
+        git clone --depth 1 --branch "${SPIRV_TRANSLATOR_BRANCH}" "${SPIRV_TRANSLATOR_REPO}" "${SPIRV_TRANSLATOR_SRC}"
+    fi
+}
+
+fetch_spirv_tools() {
+    echo "========================================"
+    echo "Fetch: SPIRV-Tools and SPIRV-Headers source"
+    echo "========================================"
+    if [[ -d "${SPIRV_HEADERS_SRC}/.git" ]]; then
+        echo "SPIRV-Headers source exists, skipping clone"
+    else
+        echo "Cloning SPIRV-Headers repository..."
+        git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git "${SPIRV_HEADERS_SRC}"
+    fi
+
+    if [[ -d "${SPIRV_TOOLS_SRC}/.git" ]]; then
+        echo "SPIRV-Tools source exists, skipping clone"
+    else
+        echo "Cloning SPIRV-Tools repository..."
+        git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Tools.git "${SPIRV_TOOLS_SRC}"
+    fi
+}
+
+if [[ ${DO_FETCH} -eq 1 ]]; then
+    component_selected llvm             && fetch_llvm
+    component_selected spirv-translator && fetch_spirv_translator
+    component_selected spirv-tools      && fetch_spirv_tools
+    # libclc ships inside the LLVM checkout; mesa lives in this repo.
 else
-    echo "Cloning LLVM repository..."
-    mkdir -p "${LLVM_SRC_DIR}"
-    git clone --depth 1 --branch "${LLVM_BRANCH}" "${LLVM_REPO}" "${LLVM_REPO_DIR}"
+    echo "Fetch phase disabled; using existing sources."
 fi
 
-echo "========================================"
-echo "Step 1b: Fetching SPIRV-LLVM-Translator source"
-echo "========================================"
-
-if [[ -d "${SPIRV_TRANSLATOR_SRC}/.git" ]]; then
-    echo "SPIRV-LLVM-Translator source exists, updating..."
-    cd "${SPIRV_TRANSLATOR_SRC}"
-    git fetch origin
-    git checkout "${SPIRV_TRANSLATOR_BRANCH}" || git checkout -b "${SPIRV_TRANSLATOR_BRANCH}" "origin/${SPIRV_TRANSLATOR_BRANCH}"
-    git pull origin "${SPIRV_TRANSLATOR_BRANCH}" || true
-else
-    echo "Cloning SPIRV-LLVM-Translator repository..."
-    git clone --depth 1 --branch "${SPIRV_TRANSLATOR_BRANCH}" "${SPIRV_TRANSLATOR_REPO}" "${SPIRV_TRANSLATOR_SRC}"
-fi
-
-echo "========================================"
-echo "Step 1c: Fetching SPIRV-Tools and SPIRV-Headers source"
-echo "========================================"
-
-if [[ -d "${SPIRV_HEADERS_SRC}/.git" ]]; then
-    echo "SPIRV-Headers source exists, skipping clone"
-else
-    echo "Cloning SPIRV-Headers repository..."
-    git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git "${SPIRV_HEADERS_SRC}"
-fi
-
-if [[ -d "${SPIRV_TOOLS_SRC}/.git" ]]; then
-    echo "SPIRV-Tools source exists, skipping clone"
-else
-    echo "Cloning SPIRV-Tools repository..."
-    git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Tools.git "${SPIRV_TOOLS_SRC}"
+if [[ ${DO_BUILD} -ne 1 ]]; then
+    echo ""
+    echo "Build phase disabled; nothing more to do."
+    exit 0
 fi
 
 #==============================================================================
 # Step 2: Configure and build LLVM
 #==============================================================================
 
-echo "========================================"
-echo "Step 2: Configuring and building LLVM"
-echo "========================================"
+build_llvm() (
+    echo "========================================"
+    echo "Build: LLVM"
+    echo "========================================"
 
-mkdir -p "${LLVM_BUILD_DIR}"
-cd "${LLVM_BUILD_DIR}"
+    [[ ${DO_CLEAN} -eq 1 ]] && clean_build_dir llvm
 
-if [[ ! -f "${LLVM_BUILD_DIR}/build.ninja" ]]; then
-    echo "Configuring LLVM CMake..."
-    
-    cmake -G Ninja "${LLVM_REPO_DIR}/llvm" \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}" \
-        -DLLVM_ENABLE_PROJECTS="clang" \
-        -DLLVM_ENABLE_RUNTIMES="" \
-        -DLLVM_TARGETS_TO_BUILD="X86;AArch64;AMDGPU;SPIRV" \
-        -DLLVM_BUILD_TOOLS=ON \
-        -DLLVM_BUILD_UTILS=ON \
-        -DLLVM_INCLUDE_TESTS=OFF \
-        -DLLVM_INCLUDE_EXAMPLES=OFF \
-        -DLLVM_INCLUDE_DOCS=OFF \
-        -DLLVM_INCLUDE_BENCHMARKS=OFF \
-        -DLLVM_ENABLE_BINDINGS=OFF \
-        -DLLVM_ENABLE_OCAMLDOC=OFF \
-        -DLLVM_ENABLE_Z3_SOLVER=OFF \
-        -DLLVM_ENABLE_ZLIB=ON \
-        -DLLVM_ENABLE_ZSTD=OFF \
-        -DLLVM_ENABLE_RTTI=ON \
-        -DLLVM_LINK_LLVM_DYLIB=ON \
-        -DCLANG_LINK_CLANG_DYLIB=ON \
-        -DCLANG_BUILD_TOOLS=ON
-fi
+    mkdir -p "${LLVM_BUILD_DIR}"
+    cd "${LLVM_BUILD_DIR}"
 
-if [[ ! -f "${LLVM_BUILD_DIR}/bin/llvm-config" ]]; then
-    echo "Building LLVM (this may take a long time)..."
+    # Track whether cmake ran so we know whether to re-install.
+    local _cmake_ran=0
+    if [[ ! -f "${LLVM_BUILD_DIR}/build.ninja" ]]; then
+        echo "Configuring LLVM CMake..."
+
+        cmake -G Ninja "${LLVM_REPO_DIR}/llvm" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}" \
+            -DLLVM_ENABLE_PROJECTS="clang" \
+            -DLLVM_ENABLE_RUNTIMES="" \
+            -DLLVM_TARGETS_TO_BUILD="X86;AArch64;AMDGPU;SPIRV" \
+            -DLLVM_BUILD_TOOLS=ON \
+            -DLLVM_BUILD_UTILS=ON \
+            -DLLVM_INCLUDE_TESTS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DLLVM_INCLUDE_DOCS=OFF \
+            -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_ENABLE_BINDINGS=OFF \
+            -DLLVM_ENABLE_OCAMLDOC=OFF \
+            -DLLVM_ENABLE_Z3_SOLVER=OFF \
+            -DLLVM_ENABLE_ZLIB=ON \
+            -DLLVM_ENABLE_ZSTD=OFF \
+            -DLLVM_ENABLE_RTTI=ON \
+            -DLLVM_LINK_LLVM_DYLIB=ON \
+            -DCLANG_LINK_CLANG_DYLIB=ON \
+            -DCLANG_BUILD_TOOLS=ON
+        _cmake_ran=1
+    else
+        echo "LLVM already configured, skipping cmake"
+    fi
+
+    # ninja is incremental: this recompiles only changed sources after edits.
+    echo "Building LLVM (this may take a long time on first build)..."
     ninja -j"${JOBS}"
-else
-    echo "LLVM already built, skipping"
-fi
 
-if [[ ! -f "${INSTALL_PREFIX}/bin/llvm-config" ]]; then
-    echo "Installing LLVM..."
-    ninja install
-else
-    echo "LLVM already installed, skipping"
-fi
+    # Skip ninja install when cmake was not re-run and clang is already installed,
+    # since walking LLVM's full install manifest is slow (~thousands of files).
+    if [[ ${_cmake_ran} -eq 1 ]] || [[ ! -x "${INSTALL_PREFIX}/bin/clang" ]]; then
+        echo "Installing LLVM..."
+        ninja install
+    else
+        echo "LLVM already installed and up-to-date, skipping ninja install"
+    fi
+)
 
 #==============================================================================
 # Step 3: Configure and build SPIRV-LLVM-Translator
 #==============================================================================
 
-echo "========================================"
-echo "Step 3: Configuring and building SPIRV-LLVM-Translator"
-echo "========================================"
+build_spirv_translator() (
+    echo "========================================"
+    echo "Build: SPIRV-LLVM-Translator"
+    echo "========================================"
 
-mkdir -p "${SPIRV_TRANSLATOR_BUILD}"
-cd "${SPIRV_TRANSLATOR_BUILD}"
+    # Dependency check: SPIRV-LLVM-Translator requires an installed LLVM.
+    if [[ ! -x "${INSTALL_PREFIX}/bin/clang" ]]; then
+        echo "ERROR: SPIRV-LLVM-Translator requires LLVM to be built first."
+        echo "       Run: $0 --comp llvm,spirv-translator  (or build llvm first)"
+        exit 1
+    fi
 
-if [[ ! -f "${SPIRV_TRANSLATOR_BUILD}/build.ninja" ]]; then
-    echo "Configuring SPIRV-LLVM-Translator CMake..."
-    
-    cmake -G Ninja "${SPIRV_TRANSLATOR_SRC}" \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}" \
-        -DLLVM_DIR="${INSTALL_PREFIX}/lib/cmake/llvm" \
-        -DLLVM_EXTERNAL_LIT="${LLVM_BUILD_DIR}/bin/llvm-lit" \
-        -DBUILD_SHARED_LIBS=ON \
-        -DLLVM_SPIRV_INCLUDE_TESTS=OFF
-fi
+    [[ ${DO_CLEAN} -eq 1 ]] && clean_build_dir spirv-translator
 
-echo "Building SPIRV-LLVM-Translator..."
-ninja -j"${JOBS}"
+    mkdir -p "${SPIRV_TRANSLATOR_BUILD}"
+    cd "${SPIRV_TRANSLATOR_BUILD}"
 
-echo "Installing SPIRV-LLVM-Translator..."
-ninja install
+    if [[ ! -f "${SPIRV_TRANSLATOR_BUILD}/build.ninja" ]]; then
+        echo "Configuring SPIRV-LLVM-Translator CMake..."
+
+        cmake -G Ninja "${SPIRV_TRANSLATOR_SRC}" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}" \
+            -DLLVM_DIR="${INSTALL_PREFIX}/lib/cmake/llvm" \
+            -DLLVM_EXTERNAL_LIT="${LLVM_BUILD_DIR}/bin/llvm-lit" \
+            -DBUILD_SHARED_LIBS=ON \
+            -DLLVM_SPIRV_INCLUDE_TESTS=OFF
+    else
+        echo "SPIRV-LLVM-Translator already configured, skipping cmake"
+    fi
+
+    echo "Building SPIRV-LLVM-Translator..."
+    ninja -j"${JOBS}"
+
+    echo "Installing SPIRV-LLVM-Translator..."
+    ninja install
+)
 
 #==============================================================================
 # Step 4: Configure and build SPIRV-Tools
 #==============================================================================
 
-echo "========================================"
-echo "Step 4: Configuring and building SPIRV-Tools"
-echo "========================================"
+build_spirv_tools() (
+    echo "========================================"
+    echo "Build: SPIRV-Tools"
+    echo "========================================"
 
-mkdir -p "${SPIRV_TOOLS_BUILD}"
-cd "${SPIRV_TOOLS_BUILD}"
+    [[ ${DO_CLEAN} -eq 1 ]] && clean_build_dir spirv-tools
 
-if [[ ! -f "${SPIRV_TOOLS_BUILD}/build.ninja" ]]; then
-    echo "Configuring SPIRV-Tools CMake..."
-    
-    cmake -G Ninja "${SPIRV_TOOLS_SRC}" \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}" \
-        -DSPIRV-Headers_SOURCE_DIR="${SPIRV_HEADERS_SRC}" \
-        -DSPIRV_SKIP_TESTS=ON \
-        -DBUILD_SHARED_LIBS=ON
-fi
+    mkdir -p "${SPIRV_TOOLS_BUILD}"
+    cd "${SPIRV_TOOLS_BUILD}"
 
-echo "Building SPIRV-Tools..."
-ninja -j"${JOBS}"
+    if [[ ! -f "${SPIRV_TOOLS_BUILD}/build.ninja" ]]; then
+        echo "Configuring SPIRV-Tools CMake..."
 
-echo "Installing SPIRV-Tools..."
-ninja install
+        cmake -G Ninja "${SPIRV_TOOLS_SRC}" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}" \
+            -DSPIRV-Headers_SOURCE_DIR="${SPIRV_HEADERS_SRC}" \
+            -DSPIRV_SKIP_TESTS=ON \
+            -DBUILD_SHARED_LIBS=ON
+    else
+        echo "SPIRV-Tools already configured, skipping cmake"
+    fi
+
+    echo "Building SPIRV-Tools..."
+    ninja -j"${JOBS}"
+
+    echo "Installing SPIRV-Tools..."
+    ninja install
+)
 
 #==============================================================================
 # Step 5: Configure and build libclc
 #==============================================================================
 
-echo "========================================"
-echo "Step 5: Configuring and building libclc"
-echo "========================================"
+build_libclc() (
+    echo "========================================"
+    echo "Build: libclc"
+    echo "========================================"
 
-mkdir -p "${LIBCLC_BUILD}"
-cd "${LIBCLC_BUILD}"
+    # Dependency check: libclc requires an installed LLVM/clang.
+    if [[ ! -x "${INSTALL_PREFIX}/bin/clang" ]]; then
+        echo "ERROR: libclc requires LLVM (clang) to be built first."
+        echo "       Run: $0 --comp llvm,libclc  (or build llvm first)"
+        exit 1
+    fi
 
-if [[ ! -f "${LIBCLC_BUILD}/build.ninja" ]]; then
-    echo "Configuring libclc CMake..."
-    
-    cmake -G Ninja "${LLVM_REPO_DIR}/libclc" \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}" \
-        -DCMAKE_C_COMPILER="${INSTALL_PREFIX}/bin/clang" \
-        -DCMAKE_CXX_COMPILER="${INSTALL_PREFIX}/bin/clang++" \
-        -DLLVM_DIR="${INSTALL_PREFIX}/lib/cmake/llvm" \
-        -DLIBCLC_TARGETS_TO_BUILD="spirv-mesa3d-;spirv64-mesa3d-"
-fi
+    [[ ${DO_CLEAN} -eq 1 ]] && clean_build_dir libclc
 
-echo "Building libclc..."
-export LD_LIBRARY_PATH="${INSTALL_PREFIX}/lib:${LD_LIBRARY_PATH:-}"
-ninja -j"${JOBS}"
+    mkdir -p "${LIBCLC_BUILD}"
+    cd "${LIBCLC_BUILD}"
 
-echo "Installing libclc..."
-ninja install
+    if [[ ! -f "${LIBCLC_BUILD}/build.ninja" ]]; then
+        echo "Configuring libclc CMake..."
+
+        cmake -G Ninja "${LLVM_REPO_DIR}/libclc" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}" \
+            -DCMAKE_C_COMPILER="${INSTALL_PREFIX}/bin/clang" \
+            -DCMAKE_CXX_COMPILER="${INSTALL_PREFIX}/bin/clang++" \
+            -DLLVM_DIR="${INSTALL_PREFIX}/lib/cmake/llvm" \
+            -DLIBCLC_TARGETS_TO_BUILD="spirv-mesa3d-;spirv64-mesa3d-;"
+    else
+        echo "libclc already configured, skipping cmake"
+    fi
+
+    echo "Building libclc..."
+    export LD_LIBRARY_PATH="${INSTALL_PREFIX}/lib:${LD_LIBRARY_PATH:-}"
+    ninja -j"${JOBS}"
+
+    echo "Installing libclc..."
+    ninja install
+
+    # Stage the libclc SPIR-V outputs into the cross-build install tree so the
+    # OpenCL runtime can find them under /usr/share/clc on the target.
+    echo "Installing libclc SPIR-V into ${CLC_INSTALL_DIR}"
+    mkdir -p "${CLC_INSTALL_DIR}"
+    local spv copied=0
+    for spv in spirv-mesa3d-.spv spirv64-mesa3d-.spv; do
+        if [[ -f "${LIBCLC_BUILD}/${spv}" ]]; then
+            cp "${LIBCLC_BUILD}/${spv}" "${CLC_INSTALL_DIR}/${spv}"
+            copied=1
+        fi
+    done
+    if [[ ${copied} -eq 1 ]]; then
+        echo "Installed libclc SPIR-V to ${CLC_INSTALL_DIR}"
+    else
+        echo "WARNING: no libclc .spv files found in ${LIBCLC_BUILD}"
+    fi
+)
+
 
 #==============================================================================
-# Step 6: Generate llvm-config wrapper for cross-compilation
+# Step 6 + 7: llvm-config wrapper and pkg-config files
 #==============================================================================
-
-echo "========================================"
-echo "Step 6: Generating llvm-config wrapper for cross-compilation"
-echo "========================================"
 
 generate_llvm_config_wrapper() {
+    echo "========================================"
+    echo "Finalize: llvm-config wrapper for cross-compilation"
+    echo "========================================"
+
     local LLVM_VER="${LLVM_VERSION}"
     local LLVM_PREFIX="${SDK_TARGET_SYSROOT}/usr"
     local LLVM_CONFIG_WRAPPER="${INSTALL_PREFIX}/bin/llvm-config-target"
-    
+
+    mkdir -p "${INSTALL_PREFIX}/bin"
     cat > "${LLVM_CONFIG_WRAPPER}" << WRAPPER_EOF
 #!/bin/bash
 # llvm-config wrapper for cross-compilation
@@ -364,18 +600,13 @@ WRAPPER_EOF
     echo "Generated llvm-config wrapper: ${LLVM_CONFIG_WRAPPER}"
 }
 
-generate_llvm_config_wrapper
+generate_pkgconfig_files() {
+    echo "========================================"
+    echo "Finalize: pkg-config files"
+    echo "========================================"
 
-#==============================================================================
-# Step 7: Create pkg-config files
-#==============================================================================
-
-echo "========================================"
-echo "Step 7: Creating pkg-config files"
-echo "========================================"
-
-mkdir -p "${INSTALL_PREFIX}/lib/pkgconfig"
-cat > "${INSTALL_PREFIX}/lib/pkgconfig/LLVMSPIRVLib.pc" << EOF
+    mkdir -p "${INSTALL_PREFIX}/lib/pkgconfig"
+    cat > "${INSTALL_PREFIX}/lib/pkgconfig/LLVMSPIRVLib.pc" << EOF
 prefix=${INSTALL_PREFIX}
 exec_prefix=\${prefix}
 libdir=\${prefix}/lib
@@ -390,7 +621,7 @@ Libs: -L\${libdir} -lLLVMSPIRVLib
 Cflags: -I\${includedir}
 EOF
 
-cat > "${INSTALL_PREFIX}/lib/pkgconfig/libclc.pc" << EOF
+    cat > "${INSTALL_PREFIX}/lib/pkgconfig/libclc.pc" << EOF
 prefix=${INSTALL_PREFIX}
 exec_prefix=\${prefix}
 libexecdir=\${prefix}/lib
@@ -404,31 +635,31 @@ URL: https://libclc.llvm.org/
 Libs:
 Cflags:
 EOF
+}
 
 #==============================================================================
 # Step 8: Build Mesa native tools (mesa_clc, vtn_bindgen2, panfrost_compile)
 #==============================================================================
 
-echo "========================================"
-echo "Step 8: Building Mesa native tools"
-echo "========================================"
+build_mesa_native() {
+    echo "========================================"
+    echo "Build: Mesa native tools"
+    echo "========================================"
 
-LLVM_NATIVE_PATH="${INSTALL_PREFIX}"
+    local LLVM_NATIVE_PATH="${INSTALL_PREFIX}"
 
-if [[ -f "${MESA_NATIVE_INSTALL_DIR}/bin/mesa_clc" ]] && \
-   [[ -f "${MESA_NATIVE_INSTALL_DIR}/bin/vtn_bindgen2" ]] && \
-   [[ -f "${MESA_NATIVE_INSTALL_DIR}/bin/panfrost_compile" ]]; then
-    echo "Native tools already exist, skipping"
-else
+    [[ ${DO_CLEAN} -eq 1 ]] && clean_build_dir mesa
+
     mkdir -p "${MESA_NATIVE_BUILD_DIR}" "${MESA_NATIVE_INSTALL_DIR}/bin"
 
     # Create llvm-config wrapper that handles shared-only LLVM builds
     # The real llvm-config returns build paths instead of install paths, so we fix that here
-    LLVM_CONFIG_WRAPPER="${MESA_NATIVE_BUILD_DIR}/llvm-config"
-    LLVM_PREFIX="${LLVM_NATIVE_PATH}"
-    LLVM_LIBDIR="${LLVM_NATIVE_PATH}/lib"
-    LLVM_INCLUDEDIR="${LLVM_NATIVE_PATH}/include"
-    LLVM_BINDIR="${LLVM_NATIVE_PATH}/bin"
+    local LLVM_CONFIG_WRAPPER="${MESA_NATIVE_BUILD_DIR}/llvm-config"
+    local LLVM_PREFIX="${LLVM_NATIVE_PATH}"
+    local LLVM_LIBDIR="${LLVM_NATIVE_PATH}/lib"
+    local LLVM_INCLUDEDIR="${LLVM_NATIVE_PATH}/include"
+    local LLVM_BINDIR="${LLVM_NATIVE_PATH}/bin"
+    local LLVM_VER
     LLVM_VER="$(${LLVM_NATIVE_PATH}/bin/llvm-config --version)"
     cat > "${LLVM_CONFIG_WRAPPER}" << LLVMCFG_EOF
 #!/bin/bash
@@ -499,6 +730,8 @@ LLVMCFG_EOF
             -Dshared-llvm=enabled \
             -Dprecomp-compiler=auto \
             -Dbuild-tests=false
+    else
+        echo "Native tools already configured, skipping meson setup"
     fi
 
     echo "Building native tools (mesa_clc, vtn_bindgen2, panfrost_compile)..."
@@ -510,7 +743,25 @@ LLVMCFG_EOF
        "${MESA_NATIVE_INSTALL_DIR}/bin/vtn_bindgen2"
     cp "${MESA_NATIVE_BUILD_DIR}/src/panfrost/clc/panfrost_compile" \
        "${MESA_NATIVE_INSTALL_DIR}/bin/panfrost_compile"
+}
+
+#==============================================================================
+# Run selected build steps
+#==============================================================================
+
+component_selected llvm             && build_llvm
+component_selected spirv-translator && build_spirv_translator
+component_selected spirv-tools      && build_spirv_tools
+component_selected libclc           && build_libclc
+
+# Regenerate the cross-compilation helpers whenever any LLVM-stack component
+# was (re)built, since they describe the just-installed prefix.
+if component_selected llvm || component_selected spirv-translator || component_selected libclc; then
+    generate_llvm_config_wrapper
+    generate_pkgconfig_files
 fi
+
+component_selected mesa             && build_mesa_native
 
 #==============================================================================
 # Done
