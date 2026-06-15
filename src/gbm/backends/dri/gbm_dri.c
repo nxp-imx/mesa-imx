@@ -920,7 +920,10 @@ gbm_dri_bo_create(struct gbm_device *gbm,
       goto failed;
    }
 
-   if (usage & GBM_BO_USE_SCANOUT)
+   /* i.MX: g2d requires scanout-compatible (linear) buffers even for
+   * rendering-only usage. Force __DRI_IMAGE_USE_SCANOUT to ensure
+   * linear allocation.*/
+   if (usage & (GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING))
       dri_use |= __DRI_IMAGE_USE_SCANOUT;
    if (usage & GBM_BO_USE_CURSOR)
       dri_use |= __DRI_IMAGE_USE_CURSOR;
