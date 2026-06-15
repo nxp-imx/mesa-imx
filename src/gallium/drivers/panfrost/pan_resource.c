@@ -1098,6 +1098,9 @@ panfrost_resource_create_with_modifier(struct pipe_screen *screen,
       so->modifier_constant = true;
    }
 
+   if (template->bind & PIPE_BIND_SCANOUT)
+      modifier = DRM_FORMAT_MOD_LINEAR;
+
    panfrost_resource_setup(screen, so, modifier, template->format, plane_idx);
 
    if (dev->ro && !drm_is_afbc(so->modifier) && (template->bind & PIPE_BIND_SCANOUT)) {
