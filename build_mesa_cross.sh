@@ -125,6 +125,12 @@ SDK_PATH="$(dirname "${SDK_ENV_SCRIPT}")"
 MESA_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -z "${NATIVE_TOOL_PATH}" ]]; then
     NATIVE_TOOL_PATH="${MESA_SRC}/build_native/native_tool"
+elif [[ "${NATIVE_TOOL_PATH}" != /* ]]; then
+    NATIVE_TOOL_PATH="${MESA_SRC}/${NATIVE_TOOL_PATH}"
+fi
+
+if [[ -d "${NATIVE_TOOL_PATH}" ]]; then
+    NATIVE_TOOL_PATH="$(cd "${NATIVE_TOOL_PATH}" && pwd -P)"
 fi
 
 BUILD_DIR="${MESA_SRC}/build"
@@ -272,6 +278,15 @@ setup_cross_env() {
     export PKG_CONFIG_LIBDIR="${SDKTARGETSYSROOT}/usr/lib/pkgconfig:${SDKTARGETSYSROOT}/usr/share/pkgconfig"
     export PKG_CONFIG_PATH=""
 
+    # Prefer the SDK-provided pkg-config wrapper (sets
+    # PKG_CONFIG_FDO_SYSROOT_RULES=1 so pkgconf does not prefix --variable
+    # results with the sysroot). This makes libclc's libexecdir resolve to the
+    # on-target path (e.g. /usr/share/clc) regardless of which pkg-config the
+    # build host has installed. Fall back to the host pkg-config if absent.
+    if [[ -x "${OECORE_NATIVE_SYSROOT}/usr/bin/pkg-config" ]]; then
+        HOST_PKG_CONFIG="${OECORE_NATIVE_SYSROOT}/usr/bin/pkg-config"
+    fi
+
     # Rust cross-compilation - generate .cargo/config.toml
     mkdir -p "${MESA_SRC}/.cargo"
     cat > "${MESA_SRC}/.cargo/config.toml" << CARGO_EOF
@@ -397,7 +412,6 @@ install_mesa() {
     # Create dri directory with driver symlinks
     local DRI_DIR="${STAGING}/lib/dri"
     mkdir -p "${DRI_DIR}"
-    ln -sf ../libgallium-26.1.0-devel.so "${DRI_DIR}/panfrost_dri.so"
 
     # Remove files not needed on target
     rm -rf "${DESTDIR}/etc"
