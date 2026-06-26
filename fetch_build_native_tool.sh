@@ -20,19 +20,19 @@
 #
 # Typical workflows:
 #   # First time (default): fetch everything and build everything
-#   ./fetch_build_native_tool.sh
+#   ./fetch_build_native_tool.sh --sdk-target-sysroot /opt/fsl-imx-.../sysroots/armv8...
 #
 #   # If edited source, rebuild without fetching (incremental):
-#   ./fetch_build_native_tool.sh --no-fetch
+#   ./fetch_build_native_tool.sh --sdk-target-sysroot /opt/fsl-imx-.../sysroots/armv8... --no-fetch
 #
 #   # Only fetch sources, do not build:
-#   ./fetch_build_native_tool.sh --no-build
+#   ./fetch_build_native_tool.sh --sdk-target-sysroot /opt/fsl-imx-.../sysroots/armv8... --no-build
 #
 #   # Only rebuild LLVM and the mesa native tools (no fetch):
-#   ./fetch_build_native_tool.sh --no-fetch --comp llvm,mesa
+#   ./fetch_build_native_tool.sh --sdk-target-sysroot /opt/fsl-imx-.../sysroots/armv8... --no-fetch --comp llvm,mesa
 #
 #   # Wipe libclc build dir first, then rebuild only libclc:
-#   ./fetch_build_native_tool.sh --no-fetch --clean --comp libclc
+#   ./fetch_build_native_tool.sh --sdk-target-sysroot /opt/fsl-imx-.../sysroots/armv8... --no-fetch --clean --comp libclc
 #
 #==============================================================================
 
@@ -43,8 +43,8 @@ set -e
 # Paths and configuration
 #==============================================================================
 
-# Target sysroot used by llvm-config-target wrapper.
-SDK_TARGET_SYSROOT="/opt/fsl-imx-internal-xwayland/6.18-whinlatter/sysroots/armv8a-poky-linux"
+# Target sysroot used by llvm-config-target wrapper (required, set via --sdk-target-sysroot).
+SDK_TARGET_SYSROOT=""
 
 # Script directory (mesa-imx root)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -139,8 +139,12 @@ Build modifiers:
                               component before building (then build fresh).
                               Without --clean, builds are incremental.
 
+Required:
+  --sdk-target-sysroot PATH   Target sysroot for the cross-compiled LLVM.
+                              LLVM version is auto-detected from its headers.
+                              e.g. /opt/fsl-imx-.../sysroots/armv8-2a-poky-linux
+
 Other:
-  --sdk-target-sysroot PATH   Target sysroot used by llvm-config-target
   --jobs N                    Number of parallel build jobs (default: nproc)
   --help, -h                  Show this help message
 
@@ -253,7 +257,17 @@ clean_build_dir() {
 }
 
 #==============================================================================
-# Auto-detect LLVM version from target sysroot
+# Validate required arguments
+#==============================================================================
+
+if [[ -z "${SDK_TARGET_SYSROOT}" ]]; then
+    echo "ERROR: --sdk-target-sysroot is required."
+    echo "Use --help for usage information."
+    exit 1
+fi
+
+#==============================================================================
+# Auto-detect LLVM version from SDK target sysroot
 #==============================================================================
 
 LLVM_CONFIG_DIR="${SDK_TARGET_SYSROOT}/usr/include/llvm/Config"
@@ -270,7 +284,7 @@ if [[ -z "${LLVM_VERSION}" ]]; then
 fi
 
 LLVM_MAJOR="${LLVM_VERSION%%.*}"
-LLVM_BRANCH="release/${LLVM_MAJOR}.x"
+LLVM_TAG="llvmorg-${LLVM_VERSION}"
 SPIRV_TRANSLATOR_BRANCH="llvm_release_${LLVM_MAJOR}0"
 
 echo "Auto-detected LLVM version: ${LLVM_VERSION} (major: ${LLVM_MAJOR})"
@@ -284,7 +298,7 @@ echo "SPIRV_TRANSLATOR_SRC:   ${SPIRV_TRANSLATOR_SRC}"
 echo "INSTALL_PREFIX:         ${INSTALL_PREFIX}"
 echo "MESA_NATIVE_BUILD_DIR:  ${MESA_NATIVE_BUILD_DIR}"
 echo "MESA_NATIVE_INSTALL_DIR:${MESA_NATIVE_INSTALL_DIR}"
-echo "LLVM_BRANCH:            ${LLVM_BRANCH}"
+echo "LLVM_TAG:               ${LLVM_TAG}"
 echo "SPIRV_TRANSLATOR_BRANCH: ${SPIRV_TRANSLATOR_BRANCH}"
 echo "JOBS:                   ${JOBS}"
 echo "------------------------------------------"
@@ -307,7 +321,7 @@ fetch_llvm() {
     else
         echo "Cloning LLVM repository..."
         mkdir -p "${LLVM_SRC_DIR}"
-        git clone --depth 1 --branch "${LLVM_BRANCH}" "${LLVM_REPO}" "${LLVM_REPO_DIR}"
+        git clone --depth 1 --branch "${LLVM_TAG}" "${LLVM_REPO}" "${LLVM_REPO_DIR}"
     fi
 }
 
@@ -385,7 +399,7 @@ build_llvm() (
             -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}" \
             -DLLVM_ENABLE_PROJECTS="clang" \
             -DLLVM_ENABLE_RUNTIMES="" \
-            -DLLVM_TARGETS_TO_BUILD="X86;AArch64;AMDGPU;SPIRV" \
+            -DLLVM_TARGETS_TO_BUILD="X86;SPIRV" \
             -DLLVM_BUILD_TOOLS=ON \
             -DLLVM_BUILD_UTILS=ON \
             -DLLVM_INCLUDE_TESTS=OFF \
