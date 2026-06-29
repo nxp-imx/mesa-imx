@@ -1286,6 +1286,10 @@ bifrost_compile_shader_nir(nir_shader *nir,
    NIR_PASS(_, nir, nir_opt_copy_prop);
    NIR_PASS(_, nir, nir_opt_dce);
 
+   /* Re-lower booleans: the generic late opts above can resynthesize 1-bit
+    * comparison ops that the backend cannot select. */
+   NIR_PASS(_, nir, pan_nir_lower_bool_to_bitsize);
+
    info->tls_size = nir->scratch_size;
    info->stage = nir->info.stage;
    info->fau.max = PAN_MAX_PUSH;
