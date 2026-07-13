@@ -310,3 +310,82 @@ TEST_F(nir_loop_unroll_test, partial_unroll_oob_load_zero_init)
    EXPECT_EQ(4, count_used_instr(nir_op_flt));
    EXPECT_EQ(1, count_unused_instr(nir_op_flt));
 }
+
+static void
+nested_loop_dependent_bound_helper(nir_builder *bld, unsigned outer_limit)
+{
+   /* Build:
+    *
+    *    for (int i = 0; i < outer_limit; i++)
+    *       for (int j = 0; j < outer_limit - i; j++)
+    *          acc += 1;
+    *
+    * The inner loop cannot be unrolled until the outer one is (so that
+    * "outer_limit - i" becomes constant), and the outer one contains a nested
+    * loop. This is the case that used to deadlock and leave both loops rolled.
+    */
+   nir_variable *acc =
+      nir_variable_create(bld->shader, nir_var_shader_out, glsl_int_type(),
+                          "acc");
+   nir_store_var(bld, acc, nir_imm_int(bld, 0), 0x1);
+
+   nir_def *zero = nir_imm_int(bld, 0);
+   nir_def *outer_lim = nir_imm_int(bld, outer_limit);
+
+   nir_loop *outer = nir_push_loop(bld);
+   nir_block *outer_top =
+      nir_cf_node_as_block(nir_cf_node_prev(&outer->cf_node));
+   nir_block *outer_head = nir_loop_first_block(outer);
+
+   nir_phi_instr *i_phi = nir_phi_instr_create(bld->shader);
+   nir_def_init(&i_phi->instr, &i_phi->def, 1, 32);
+   nir_phi_instr_add_src(i_phi, outer_top, zero);
+   nir_def *i = &i_phi->def;
+
+   nir_break_if(bld, nir_ige(bld, i, outer_lim));
+
+   /* inner bound = outer_limit - i */
+   nir_def *inner_lim = nir_isub(bld, outer_lim, i);
+
+   nir_loop *inner = nir_push_loop(bld);
+   nir_block *inner_top =
+      nir_cf_node_as_block(nir_cf_node_prev(&inner->cf_node));
+   nir_block *inner_head = nir_loop_first_block(inner);
+
+   nir_phi_instr *j_phi = nir_phi_instr_create(bld->shader);
+   nir_def_init(&j_phi->instr, &j_phi->def, 1, 32);
+   nir_phi_instr_add_src(j_phi, inner_top, zero);
+   nir_def *j = &j_phi->def;
+
+   nir_break_if(bld, nir_ige(bld, j, inner_lim));
+   nir_store_var(bld, acc, nir_iadd_imm(bld, nir_load_var(bld, acc), 1), 0x1);
+   nir_def *j_next = nir_iadd_imm(bld, j, 1);
+   nir_phi_instr_add_src(j_phi, nir_cursor_current_block(bld->cursor), j_next);
+   nir_pop_loop(bld, inner);
+   bld->cursor = nir_after_phis(inner_head);
+   nir_builder_instr_insert(bld, &j_phi->instr);
+
+   bld->cursor = nir_after_cf_node(&inner->cf_node);
+   nir_def *i_next = nir_iadd_imm(bld, i, 1);
+   nir_phi_instr_add_src(i_phi, nir_cursor_current_block(bld->cursor), i_next);
+   nir_pop_loop(bld, outer);
+   bld->cursor = nir_after_phis(outer_head);
+   nir_builder_instr_insert(bld, &i_phi->instr);
+
+   nir_validate_shader(bld->shader, NULL);
+}
+
+
+TEST_F(nir_loop_unroll_test, nested_dependent_bound_small_trip_count)
+{
+   nested_loop_dependent_bound_helper(&bld, 3);
+
+   bool progress;
+   do {
+      progress = nir_opt_loop_unroll(bld.shader);
+      progress |= nir_opt_constant_folding(bld.shader);
+      progress |= nir_opt_dce(bld.shader);
+   } while (progress);
+
+   EXPECT_EQ(0, count_loops());
+}

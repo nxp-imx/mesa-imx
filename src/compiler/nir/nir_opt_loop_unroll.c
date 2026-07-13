@@ -35,6 +35,15 @@
  */
 #define LOOP_UNROLL_LIMIT 26
 
+/* Max trip count of an outer loop we are willing to fully unroll even when it
+ * still contains a nested loop. 8 is small enough that cloning the nested body
+ * that many times stays cheap, while covering the short compile-time-bounded
+ * loops (typically <= 4) that show up in practice; larger loops are left to
+ * the regular cost model. The effective cap is further limited by
+ * max_unroll_iterations.
+ */
+#define LOOP_UNROLL_NESTED_MAX_TRIP_COUNT 8
+
 /* Prepare this loop for unrolling by first converting to lcssa and then
  * converting the phis from the top level of the loop body to regs.
  * Partially converting out of SSA allows us to unroll the loop without having
@@ -1109,8 +1118,25 @@ process_loops(nir_function_impl *impl, nir_cf_node *cf_node, bool *has_nested_lo
          loop->info->max_trip_count == 1 ||
          (loop->info->exact_trip_count_known && loop->info->max_trip_count <= 1);
 
+      /* We normally refuse to unroll a multi-iteration loop that still
+       * contains a nested loop, waiting for a later pass to consume the inner
+       * loop first. That deadlocks when the inner bound depends on the outer
+       * induction variable: the inner loop can't be unrolled until the outer
+       * one is, but the outer one is blocked here. If the outer loop has a
+       * small exact trip count, cloning the nested body a few times is cheap
+       * and breaks the deadlock; the cost model below still bounds the total
+       * growth.
+       */
+      unsigned nested_unroll_cap =
+         MIN2(LOOP_UNROLL_NESTED_MAX_TRIP_COUNT,
+              impl->function->shader->options->max_unroll_iterations);
+      bool force_nested_unroll =
+         loop->info->exact_trip_count_known &&
+         loop->info->max_trip_count <= nested_unroll_cap;
+
       if (!loop->info->limiting_terminator ||
-          (!breaks_after_first_iteration && has_nested_loop))
+          (!breaks_after_first_iteration && has_nested_loop &&
+           !force_nested_unroll))
          goto exit;
 
       if (!check_unrolling_restrictions(impl->function->shader, loop))
