@@ -42,6 +42,7 @@ BUILD_TYPE="release"
 ENABLE_ASAN=0
 ENABLE_TSAN=0
 CLEAN_BUILD=0
+BUILD_TESTS=0
 NATIVE_TOOL_PATH=""
 SDK_ENV_SCRIPT=""
 
@@ -57,6 +58,9 @@ Options:
   --asan                  Enable AddressSanitizer (requires libasan on target)
   --tsan                  Enable ThreadSanitizer (requires libtsan on target)
   --clean                 Clean build directory before building
+  --build-tests           Build all unit tests (disabled by default) and
+                          collect the test binaries into install/opt/mesa-tests
+                          so they can be deployed and run on the target board
   --native-path PATH      Root directory of portable native tools
   --help, -h              Show this help message
 EOF
@@ -83,6 +87,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --clean)
             CLEAN_BUILD=1
+            shift
+            ;;
+        --build-tests)
+            BUILD_TESTS=1
             shift
             ;;
         --native-path)
@@ -180,6 +188,7 @@ echo "INSTALL_PREFIX:   ${INSTALL_PREFIX}"
 echo "DESTDIR:          ${DESTDIR}"
 echo "BUILD_TYPE:       ${BUILD_TYPE}"
 echo "SANITIZER:        ${SANITIZER_STR}"
+echo "BUILD_TESTS:      ${BUILD_TESTS}"
 echo "JOBS:             ${JOBS}"
 echo "=========================================="
 
@@ -194,6 +203,12 @@ build_cross_mesa() {
     echo "========================================"
 
     setup_cross_env
+
+    # build-tests value from the --build-tests switch
+    local BUILD_TESTS_OPT="false"
+    if [[ ${BUILD_TESTS} -eq 1 ]]; then
+        BUILD_TESTS_OPT="true"
+    fi
 
     if [[ ! -f "${BUILD_DIR}/build.ninja" ]]; then
         echo "Configuring cross-compilation..."
@@ -227,7 +242,7 @@ build_cross_mesa() {
             -Ddraw-use-llvm=true \
             -Dmesa-clc=system \
             -Dprecomp-compiler=system \
-            -Dbuild-tests=false \
+            -Dbuild-tests=${BUILD_TESTS_OPT} \
             -Dgallium-va=disabled \
             -Dgbm=enabled \
             -Dglvnd=disabled \
@@ -238,6 +253,11 @@ build_cross_mesa() {
             -Dxmlconfig=enabled \
             -Dinstall-mesa-clc=true \
             -Dmesa-clc-bundle-headers=enabled
+    else
+        # Build dir already configured: make sure the build-tests state matches
+        # the current --build-tests switch (incremental, no clean needed).
+        echo "Reusing existing build dir; syncing build-tests=${BUILD_TESTS_OPT}"
+        meson configure "${BUILD_DIR}" -Dbuild-tests=${BUILD_TESTS_OPT}
     fi
 
     echo "Building Mesa..."
@@ -426,6 +446,65 @@ install_mesa() {
 }
 
 #==============================================================================
+# Step 4 (optional): Collect unit-test binaries for the target
+#==============================================================================
+
+# When --build-tests is set, gather every cross-built test executable into
+# ${DESTDIR}/opt/mesa-tests so they get deployed with the rest of install/ and
+# can be run directly on the board. Must run AFTER install_mesa(), which wipes
+# ${DESTDIR}/opt.
+COLLECTED_TESTS=()
+
+collect_tests() {
+    [[ ${BUILD_TESTS} -eq 1 ]] || return 0
+
+    echo "========================================"
+    echo "Step 4: Collecting unit-test binaries"
+    echo "========================================"
+
+    local TESTS_DIR="${DESTDIR}/opt/mesa-tests"
+    mkdir -p "${TESTS_DIR}"
+
+    # Ask meson for the list of registered tests and pull cmd[0] (the test
+    # executable). Keep only real ELF binaries that live under BUILD_DIR, which
+    # filters out host-run python wrappers (whose cmd[0] is python or a .py).
+    local introspect_json
+    introspect_json="$(meson introspect "${BUILD_DIR}" --tests 2>/dev/null)"
+    if [[ $? -ne 0 || -z "${introspect_json}" ]]; then
+        echo "WARNING: 'meson introspect --tests' failed or returned nothing;" \
+             "no test binaries collected"
+        return 0
+    fi
+
+    local test_bins
+    test_bins="$(printf '%s' "${introspect_json}" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+for t in data:
+    cmd = t.get("cmd") or []
+    if cmd:
+        print(cmd[0])
+')"
+
+    local bin
+    while IFS= read -r bin; do
+        [[ -n "${bin}" ]] || continue
+        # Only files inside the build dir and recognized as ELF executables.
+        case "${bin}" in
+            "${BUILD_DIR}"/*) ;;
+            *) continue ;;
+        esac
+        [[ -f "${bin}" ]] || continue
+        if file -b "${bin}" 2>/dev/null | grep -q "ELF"; then
+            cp -f "${bin}" "${TESTS_DIR}/"
+            COLLECTED_TESTS+=("$(basename "${bin}")")
+        fi
+    done <<< "${test_bins}"
+
+    echo "Collected ${#COLLECTED_TESTS[@]} test binaries into ${TESTS_DIR}"
+}
+
+#==============================================================================
 # Main
 #==============================================================================
 
@@ -434,6 +513,7 @@ main() {
 
     build_cross_mesa
     install_mesa
+    collect_tests
 
     echo ""
     echo "=========================================="
@@ -444,6 +524,22 @@ main() {
     echo ""
     echo "To deploy to target, copy:"
     echo "  ${DESTDIR}${INSTALL_PREFIX}/* -> /usr/"
+
+    if [[ ${BUILD_TESTS} -eq 1 ]]; then
+        echo ""
+        echo "Unit tests were built and collected to:"
+        echo "  ${DESTDIR}/opt/mesa-tests/"
+        echo "They deploy with 'nfs-deploy install/* <NFS_DIR> -r' to /opt/mesa-tests"
+        echo "on the board. Run a gtest binary there, e.g.:"
+        echo "  /opt/mesa-tests/nir_tests --gtest_filter='*loop_unroll*'"
+        if [[ ${#COLLECTED_TESTS[@]} -gt 0 ]]; then
+            echo ""
+            local unique_tests
+            unique_tests="$(printf '%s\n' "${COLLECTED_TESTS[@]}" | sort -u)"
+            echo "Collected test binaries ($(echo "${unique_tests}" | wc -l)):"
+            echo "${unique_tests}" | sed 's/^/  /'
+        fi
+    fi
 }
 
 main
