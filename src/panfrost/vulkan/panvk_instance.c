@@ -53,6 +53,7 @@ static const struct debug_control panvk_debug_options[] = {
    {"cached_before_coherent", PANVK_DEBUG_CACHED_BEFORE_COHERENT},
    {"no_extended_va_range", PANVK_DEBUG_NO_EXTENDED_VA_RANGE},
    {"hsr_prepass", PANVK_DEBUG_HSR_PREPASS},
+   {"no_crc", PANVK_DEBUG_NO_CRC},
    {NULL, 0},
 };
 
