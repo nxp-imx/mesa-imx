@@ -346,11 +346,40 @@ panfrost_emit_blend(struct panfrost_batch *batch, void *rts,
       }
 
       if (!blend_shaders[i]) {
-         /* Word 1: Blend Equation */
+         /* Word 1: Blend Equation
+          * The equation is pre-packed at CSO create time without a known
+          * render-target format.  When the RT has no alpha channel, the OpenGL
+          * ES / Vulkan spec requires destination alpha to read as 1.0, so any
+          * DST_ALPHA / INV_DST_ALPHA factor in the pre-packed word would cause
+          * the hardware to read 0 instead.  Re-derive and re-pack the equation
+          * at draw time using the actual format so that
+          * pan_blend_optimize_equation() substitutes DST_ALPHA->ONE and
+          * INV_DST_ALPHA->ZERO as required.
+          *
+          * Note: the existing special-case above already handles
+          * src=DST_ALPHA, dst=INV_DST_ALPHA, ADD by forcing info.opaque;
+          * the re-pack below is redundant for that combination but harmless
+          * because MALI_BLEND_MODE_OPAQUE in Words 2-3 causes the hardware to
+          * ignore Word 1 entirely.
+          *
+          * After re-packing, an equation like src=ZERO, dst=ONE is NOT
+          * recognised as opaque by pan_blend_is_opaque() (which only checks
+          * src=ONE, dst=ZERO).  Words 2-3 therefore use
+          * MALI_BLEND_MODE_FIXED_FUNCTION, which is correct: the blend unit
+          * computes 0 + Dst*1 = Dst and passes the destination through.
+          */
          STATIC_ASSERT(pan_size(BLEND_EQUATION) == 4);
-         packed->opaque[PAN_ARCH >= 6 ? 1 : 2] =
-            util_format_is_float(format) ? so->float_equation[i]
-                                         : so->equation[i];
+         bool is_float = util_format_is_float(format);
+         uint32_t eq_word;
+         if (!util_format_has_alpha(format) && so->pan.rts[i].equation.blend_enable) {
+            struct pan_blend_equation eq = so->pan.rts[i].equation;
+            eq.is_float = is_float;
+            pan_blend_optimize_equation(&eq, format, ctx->blend_color.color);
+            eq_word = pan_pack_blend(eq);
+         } else {
+            eq_word = is_float ? so->float_equation[i] : so->equation[i];
+         }
+         packed->opaque[PAN_ARCH >= 6 ? 1 : 2] = eq_word;
       }
 
 #if PAN_ARCH >= 6
