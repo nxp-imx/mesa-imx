@@ -75,7 +75,6 @@ panvk_per_arch(get_physical_device_extensions)(
       .KHR_image_format_list = true,
       .KHR_imageless_framebuffer = true,
       .KHR_index_type_uint8 = true,
-      .KHR_internally_synchronized_queues = has_vk1_1,
       .KHR_line_rasterization = true,
       .KHR_load_store_op_none = true,
       .KHR_maintenance1 = true,
@@ -488,9 +487,6 @@ panvk_per_arch(get_physical_device_features)(
       /* VK_KHR_maintenance9 */
       .maintenance9 = !(device->model->gpu_prod_id == PAN_PROD_ID(10, 12, 4) &&
                         device->model->gpu_variant == 1),
-
-      /* VK_KHR_internally_synchronized_queues */
-      .internallySynchronizedQueues = true,
 
       /* VK_EXT_graphics_pipeline_library */
       .graphicsPipelineLibrary = true,
