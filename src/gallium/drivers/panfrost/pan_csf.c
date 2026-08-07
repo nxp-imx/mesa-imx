@@ -1,6 +1,7 @@
 /*
  * Copyright (C) 2023 Collabora Ltd.
  * Copyright (C) 2026 Arm Ltd.
+ * Copyright (C) 2026 NXP
  * SPDX-License-Identifier: MIT
  */
 
@@ -1416,6 +1417,19 @@ GENX(csf_launch_xfb)(struct panfrost_batch *batch,
 
    /* XXX: Choose correctly */
    cs_run_compute(b, 1, MALI_TASK_AXIS_Z, cs_shader_res_sel(0, 0, 0, 0));
+
+   /* Wait for the XFB compute to complete, then flush GPU caches so that
+    * the XFB buffer writes are visible to the subsequent vertex fetch.
+    * Without this, parallel GPU load from other processes can cause the
+    * draw that consumes the XFB output to read stale data from GPU L2 cache.
+    */
+   cs_wait_slot(b, PANFROST_SB_RENDER);
+   struct cs_index flush_id = cs_reg32(b, 74);
+   cs_move32_to(b, flush_id, 0);
+   cs_flush_caches(b, MALI_CS_FLUSH_MODE_CLEAN, MALI_CS_FLUSH_MODE_NONE,
+                   MALI_CS_OTHER_FLUSH_MODE_INVALIDATE, flush_id,
+                   cs_defer(0, PANFROST_SB_LS));/* tiler=NONE: XFB is compute-only */
+   cs_wait_slot(b, PANFROST_SB_LS);
 }
 
 static void
