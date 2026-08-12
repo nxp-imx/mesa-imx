@@ -1226,14 +1226,14 @@ get_image_format_properties(struct panvk_physical_device *physical_device,
       maxExtent.height = 1;
       maxExtent.depth = 1;
       maxMipLevels = 17; /* log2(maxWidth) + 1 */
-      maxArraySize = 1 << 16;
+      maxArraySize = 4096;
       break;
    case VK_IMAGE_TYPE_2D:
       maxExtent.width = 1 << 16;
       maxExtent.height = 1 << 16;
       maxExtent.depth = 1;
       maxMipLevels = 17; /* log2(maxWidth) + 1 */
-      maxArraySize = 1 << 16;
+      maxArraySize = 4096;
       break;
    case VK_IMAGE_TYPE_3D:
       maxExtent.width = 1 << 16;
