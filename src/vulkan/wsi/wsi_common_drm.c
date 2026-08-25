@@ -1,5 +1,6 @@
 /*
  * Copyright © 2017 Intel Corporation
+ * Copyright © 2026 NXP
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -913,8 +914,16 @@ wsi_drm_image_needs_buffer_blit(const struct wsi_device *wsi,
    if (WSI_DEBUG & WSI_DEBUG_BUFFER)
       return true;
 
-   if (!params->same_gpu)
+   if (!params->same_gpu) {
+      /* When modifiers were negotiated, the image layout is compatible with
+       * both devices.  If the user/integrator asserts (via drirc) that the
+       * devices also share memory, the PRIME blit can be skipped.
+       */
+      if (params->num_modifier_lists > 0 && wsi->skip_prime_blit)
+         return false;
+
       return true;
+   }
 
    if (params->num_modifier_lists > 0 || wsi->supports_scanout)
       return false;

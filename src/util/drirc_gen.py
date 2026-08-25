@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Valve Corporation
+# Copyright (C) 2026 NXP
 # SPDX-License-Identifier: MIT
 
 # Generates the C header and source files for parsing a driver's list of
@@ -384,6 +385,8 @@ def add_common_vk_wsi_options(debug_options, performance_options, defaults=None)
           "Force the X11 WSI to create at least the number of image specified by the driver in VkSurfaceCapabilitiesKHR::minImageCount"),
         B("vk_google_display_timing", defaults.get("vk_google_display_timing", False),
           "Expose VK_GOOGLE_display_timing even if fully conformant support can't be guaranteed on all enabled surface types, e.g., (X)Wayland"),
+        B("vk_wsi_skip_prime_blit", defaults.get("vk_wsi_skip_prime_blit", False),
+          "Skip the PRIME buffer blit when cross-device modifiers were negotiated"),
     ])
 
     debug_options.extend([

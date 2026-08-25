@@ -1,5 +1,6 @@
 /*
  * Copyright © 2015 Intel Corporation
+ * Copyright © 2026 NXP
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -68,6 +69,8 @@ struct wsi_device {
 
    VkPhysicalDeviceDrmPropertiesEXT drm_info;
    VkPhysicalDevicePCIBusInfoPropertiesEXT pci_bus_info;
+
+   bool skip_prime_blit;
 
    VkExternalSemaphoreHandleTypeFlags semaphore_export_handle_types;
    VkExternalSemaphoreHandleTypeFlags timeline_semaphore_export_handle_types;

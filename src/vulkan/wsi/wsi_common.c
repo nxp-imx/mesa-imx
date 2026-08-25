@@ -1,5 +1,6 @@
 /*
  * Copyright © 2017 Intel Corporation
+ * Copyright © 2026 NXP
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -311,6 +312,11 @@ wsi_device_init(struct wsi_device *wsi,
       if (driCheckOption(dri_options, "vk_wsi_disable_unordered_submits",  DRI_BOOL)) {
          wsi->disable_unordered_submits =
             driQueryOptionb(dri_options, "vk_wsi_disable_unordered_submits");
+      }
+
+      if (driCheckOption(dri_options, "vk_wsi_skip_prime_blit",  DRI_BOOL)) {
+         wsi->skip_prime_blit =
+            driQueryOptionb(dri_options, "vk_wsi_skip_prime_blit");
       }
 
    }
