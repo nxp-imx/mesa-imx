@@ -451,7 +451,8 @@ panvk_physical_device_init(struct panvk_physical_device *device,
       /* XXX: Make dri options for thoses */
       device->csf.tiler.chunk_size = 2 * 1024 * 1024;
       device->csf.tiler.initial_chunks = 5;
-      device->csf.tiler.max_chunks = 64;
+      /* 640 x 2M = 1280M, same default as GLES pan_csf_max_chunks. */
+      device->csf.tiler.max_chunks = 640;
    }
 
    if (arch != 10)
