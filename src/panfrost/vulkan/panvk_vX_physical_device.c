@@ -192,8 +192,22 @@ panvk_per_arch(get_physical_device_extensions)(
       .EXT_pipeline_creation_feedback = true,
       .EXT_pipeline_robustness = true,
 #ifdef PANVK_USE_WSI_PLATFORM
-	  .EXT_present_timing =
-         device->kmod.dev->props.gpu_can_query_timestamp,
+      /* Disabled on the L6.18 panthor kernel: the GPU timestamp source is not
+       * stable enough to calibrate present stage timestamps against the host
+       * clock. The QUEUE_OPERATIONS_END present stage is derived from the Mali
+       * GPU_TIMESTAMP counter, but panthor only keeps that counter coherent
+       * with the CPU architected timer while the GPU is runtime-PM resumed.
+       * A lightly loaded present loop lets the GPU suspend between frames, and
+       * the counter/offset resynchronisation on resume introduces an error far
+       * larger than the calibration deviation the application is told to
+       * expect. This shows up as
+       * dEQP-VK.wsi.*.present_timing.time_domain.present_stage_calibration
+       * failing when run on its own while passing when another GPU workload
+       * keeps the device resumed.
+       * Re-enable once the panthor timestamp and runtime PM handling is
+       * updated (planned with the v7.2 and later kernel uprev).
+       */
+      .EXT_present_timing = false,
 #endif
       .EXT_private_data = true,
       .EXT_primitive_topology_list_restart = true,
@@ -233,7 +247,9 @@ panvk_per_arch(get_physical_device_extensions)(
       .ANDROID_native_buffer = has_gralloc,
       .GOOGLE_decorate_string = true,
 #ifdef PANVK_USE_WSI_PLATFORM
-      .GOOGLE_display_timing = wsi_instance_supports_google_display_timing(&instance->vk, &instance->drirc.options),
+      /* Shares the WSI present timing path with VK_EXT_present_timing, which
+       * is disabled above, so keep it off as well. */
+      .GOOGLE_display_timing = false,
 #endif
       .GOOGLE_hlsl_functionality1 = true,
       .GOOGLE_user_type = true,
@@ -749,10 +765,11 @@ panvk_per_arch(get_physical_device_features)(
       .multisampledRenderToSingleSampled = true,
 
 #ifdef PANVK_USE_WSI_PLATFORM
-      /* VK_EXT_present_timing */
-      .presentTiming = true,
-      .presentAtRelativeTime = true,
-      .presentAtAbsoluteTime = true,
+      /* VK_EXT_present_timing is not advertised, so do not report its
+       * features either. */
+      .presentTiming = false,
+      .presentAtRelativeTime = false,
+      .presentAtAbsoluteTime = false,
 #endif
 
       /* VK_EXT_rasterization_order_attachment_access */
