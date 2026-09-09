@@ -111,7 +111,54 @@ panfrost_blit(struct pipe_context *pipe, const struct pipe_blit_info *info)
    enum pipe_format dst_view_format = util_format_linear(info->dst.format);
    pan_legalize_format(ctx, dst, dst_view_format, true, false);
 
-   panfrost_flush_all_batches(ctx, "Blit");
+   /* Only flush the batches that actually touch the blit source and
+    * destination resources, instead of flushing the entire context. A
+    * context-wide flush serializes unrelated work; for mipmap generation
+    * (util_gen_mipmap) this runs once per level and the repeated full
+    * flushes dominate the frame.
+    * Resource-scoped flushes preserve the ordering the blit requires
+    * (the source's writer completes before we read it, and the
+    * destination's users complete before we overwrite it) without
+    * stalling batches that are independent of this blit.
+    *
+    * The blit only reads the source, so draining the source's writer is
+    * enough; flushing every batch that merely reads the source would
+    * stall concurrent readers for no benefit. The destination is written,
+    * so its readers must be drained as well, which requires the
+    * accessing-batches flush.
+    *
+    * util_gen_mipmap() blits between levels of the same resource, so
+    * src == dst is the common case here. Skip the redundant source flush
+    * in that case; the destination flush below already covers it. Note
+    * that both pan_legalize_format() calls above must still run even when
+    * src == dst, because they differ in the write flag and only the
+    * write=true call legalizes AFBC-P (SPARSE) for rendering.
+    *
+    * No explicit flush is needed after the blit: panfrost_batch_update_access()
+    * drains the previous writer on any later read or write of the
+    * destination, so the next consumer of the blit result is ordered
+    * against this batch automatically.
+    *
+    * These flushes intentionally run after the pan_legalize_format() calls
+    * above, even though legalization may replace rsrc->bo via
+    * pan_resource_modifier_convert(). That is safe, and must not be reordered:
+    *
+    *  - The old BO's writer is already drained inside
+    *    pan_resource_modifier_convert(), which calls panfrost_flush_writer()
+    *    on the resource before migrating the BO. Note that ctx->writers is
+    *    keyed by the resource pointer, not by the BO, so that lookup is not
+    *    perturbed by the swap.
+    *  - Batches that merely read the old BO hold their own reference on it
+    *    (panfrost_batch_add_bo_old()), so it stays alive, and reading the
+    *    pre-conversion contents is correct for work recorded before this blit.
+    *  - The new BO is freshly allocated here, so no other in-flight batch can
+    *    reference it.
+    *
+    * Flushing before legalization would be strictly worse: legalization itself
+    * submits the decompressing blit, so any earlier flush would not cover the
+    * batches it creates. */
+   if (src != dst)
+      panfrost_flush_writer(ctx, src, "Blit source");
+   panfrost_flush_batches_accessing_rsrc(ctx, dst, "Blit destination");
    panfrost_blit_no_afbc_legalization(pipe, info);
-   panfrost_flush_all_batches(ctx, "Blit");
 }
