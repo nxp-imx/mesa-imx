@@ -230,6 +230,7 @@ build_cross_mesa() {
             ${BUILDTYPE_OPTS} \
             -Dgallium-drivers=panfrost \
             -Dvulkan-drivers=panfrost \
+            -Dpanfrost-rust=true \
             -Dgallium-rusticl=true \
             -Dplatforms=wayland,x11 \
             -Degl=enabled \
