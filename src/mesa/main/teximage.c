@@ -2944,11 +2944,7 @@ override_internal_format(GLenum internalFormat, UNUSED GLint width,
 
 /**
  * Choose the actual hardware format for a texture image.
- * Try to use the same format as the previous image level when possible.
- * Otherwise, ask the driver for the best format.
- * It's important to try to choose a consistant format for all levels
- * for efficient texture memory layout/allocation.  In particular, this
- * comes up during automatic mipmap generation.
+ * Ask the driver to choose the format for the given format/type pair.
  */
 mesa_format
 _mesa_choose_texture_format(struct gl_context *ctx,
@@ -2956,30 +2952,12 @@ _mesa_choose_texture_format(struct gl_context *ctx,
                             GLenum target, GLint level,
                             GLenum internalFormat, GLenum format, GLenum type)
 {
-   mesa_format f = MESA_FORMAT_NONE;
-
-   /* see if we've already chosen a format for the previous level */
-   if (level > 0) {
-      struct gl_texture_image *prevImage =
-         _mesa_select_tex_image(texObj, target, level - 1);
-      /* See if the prev level is defined and has an internal format which
-       * matches the new internal format.
-       */
-      if (prevImage &&
-          prevImage->Width > 0 &&
-          prevImage->InternalFormat == internalFormat) {
-         /* use the same format */
-         assert(prevImage->TexFormat != MESA_FORMAT_NONE);
-         return prevImage->TexFormat;
-      }
-   }
-
-   f = st_ChooseTextureFormat(ctx, target, internalFormat,
-                              format, type);
+   mesa_format f = st_ChooseTextureFormat(ctx, target, internalFormat,
+                                          format, type);
    assert(f != MESA_FORMAT_NONE);
+
    return f;
 }
-
 
 /**
  * Adjust pixel unpack params and image dimensions to strip off the
