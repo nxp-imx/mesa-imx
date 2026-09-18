@@ -203,11 +203,10 @@ st_DrawTex(struct gl_context *ctx, GLfloat x, GLfloat y, GLfloat z,
 
       /* colors */
       if (emitColor) {
-         const GLfloat *c = ctx->Current.Attrib[VERT_ATTRIB_COLOR0];
-         SET_ATTRIB(0, 1, c[0], c[1], c[2], c[3]);
-         SET_ATTRIB(1, 1, c[0], c[1], c[2], c[3]);
-         SET_ATTRIB(2, 1, c[0], c[1], c[2], c[3]);
-         SET_ATTRIB(3, 1, c[0], c[1], c[2], c[3]);
+         SET_ATTRIB(0, 1, 1.0f, 1.0f, 1.0f, 1.0f);
+         SET_ATTRIB(1, 1, 1.0f, 1.0f, 1.0f, 1.0f);
+         SET_ATTRIB(2, 1, 1.0f, 1.0f, 1.0f, 1.0f);
+         SET_ATTRIB(3, 1, 1.0f, 1.0f, 1.0f, 1.0f);
          slots[1] = VARYING_SLOT_COL0;
          tex_attr = 2;
       }
