@@ -8,7 +8,7 @@
 #   - SPIRV-LLVM-Translator
 #   - SPIRV-Tools
 #   - libclc
-#   - Mesa native tools (mesa_clc, vtn_bindgen2, panfrost_compile)
+#   - Mesa native tools (mesa_clc, vtn_bindgen2, panfrost_compile, bifrost_compiler)
 #
 # After running this script, run ./build_mesa_cross.sh to cross-compile Mesa.
 #
@@ -124,7 +124,7 @@ Supported components (default: all, processed in this build order):
   spirv-translator   SPIRV-LLVM-Translator
   spirv-tools        SPIRV-Tools (+ SPIRV-Headers)
   libclc             libclc (built from the LLVM checkout)
-  mesa               Mesa native tools (mesa_clc, vtn_bindgen2, panfrost_compile)
+  mesa               Mesa native tools (mesa_clc, vtn_bindgen2, panfrost_compile, bifrost_compiler)
 
 Component selection:
   --comp LIST                 Comma/space separated subset of components to act on
@@ -652,7 +652,7 @@ EOF
 }
 
 #==============================================================================
-# Step 8: Build Mesa native tools (mesa_clc, vtn_bindgen2, panfrost_compile)
+# Step 8: Build Mesa native tools (mesa_clc, vtn_bindgen2, panfrost_compile, bifrost_compiler)
 #==============================================================================
 
 build_mesa_native() {
@@ -734,6 +734,7 @@ LLVMCFG_EOF
             -Dinstall-mesa-clc=true \
             -Dgallium-drivers=panfrost \
             -Dvulkan-drivers= \
+            -Dtools=panfrost \
             -Dglx=disabled \
             -Degl=disabled \
             -Dgles1=disabled \
@@ -748,8 +749,8 @@ LLVMCFG_EOF
         echo "Native tools already configured, skipping meson setup"
     fi
 
-    echo "Building native tools (mesa_clc, vtn_bindgen2, panfrost_compile)..."
-    ninja -C "${MESA_NATIVE_BUILD_DIR}" -j"${JOBS}" src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 src/panfrost/clc/panfrost_compile
+    echo "Building native tools (mesa_clc, vtn_bindgen2, panfrost_compile, bifrost_compiler)..."
+    ninja -C "${MESA_NATIVE_BUILD_DIR}" -j"${JOBS}" src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 src/panfrost/clc/panfrost_compile src/panfrost/bifrost_compiler
 
     cp "${MESA_NATIVE_BUILD_DIR}/src/compiler/clc/mesa_clc" \
        "${MESA_NATIVE_INSTALL_DIR}/bin/mesa_clc"
@@ -757,6 +758,8 @@ LLVMCFG_EOF
        "${MESA_NATIVE_INSTALL_DIR}/bin/vtn_bindgen2"
     cp "${MESA_NATIVE_BUILD_DIR}/src/panfrost/clc/panfrost_compile" \
        "${MESA_NATIVE_INSTALL_DIR}/bin/panfrost_compile"
+    cp "${MESA_NATIVE_BUILD_DIR}/src/panfrost/bifrost_compiler" \
+       "${MESA_NATIVE_INSTALL_DIR}/bin/bifrost_compiler"
 }
 
 #==============================================================================
