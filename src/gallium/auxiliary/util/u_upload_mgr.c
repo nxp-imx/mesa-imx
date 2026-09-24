@@ -187,18 +187,42 @@ u_upload_alloc_node(struct u_upload_mgr *upload, struct pipe_resource **releaseb
 
    memset(node, 0, sizeof *node);
 
+   /* Evict the oldest buffer first, before this node is linked into the list
+    * or n_buffers is incremented. Performing the eviction up front guarantees
+    * that the node allocation (CALLOC_STRUCT above) has already succeeded, so
+    * an out-of-memory condition can never evict a buffer and then leave
+    * n_buffers (and the list) out of sync when a subsequent allocation fails.
+    * It also means that when no eviction candidate exists we simply do not
+    * evict anything; n_buffers is only incremented once below for a node that
+    * is actually added to the list, so it cannot drift above max_buffers and
+    * force the eviction loop to run on every subsequent allocation.
+    *
+    * Never evict the currently active node (upload->node): it may still be
+    * mapped and referenced by the pending, not-yet-flushed command stream.
+    * Pick the oldest node that is not the active one.
+    */
+   if (upload->n_buffers >= upload->max_buffers) {
+      struct u_upload_buffer_node *oldest = NULL;
+
+      list_for_each_entry(struct u_upload_buffer_node, iter,
+                          &upload->node_list, link) {
+         if (iter == upload->node)
+            continue;
+         oldest = iter;
+         break;
+      }
+
+      if (oldest) {
+         list_del(&oldest->link);
+         *releasebuf = oldest->buffer;
+         u_upload_free_node(upload, oldest, false);
+         upload->n_buffers--;
+      }
+   }
+
    list_addtail(&node->link, &upload->node_list);
    upload->n_buffers++;
 
-   /* Remove and actually release oldest buffers if we exceed the limit */
-   if (upload->n_buffers > upload->max_buffers) {
-      struct u_upload_buffer_node *oldest =
-         list_first_entry(&upload->node_list, struct u_upload_buffer_node, link);
-      list_del(&oldest->link);
-      *releasebuf = oldest->buffer;
-      u_upload_free_node(upload, oldest, false);
-      upload->n_buffers--;
-   }
    return node;
 }
 
@@ -232,6 +256,12 @@ u_upload_alloc_buffer(struct u_upload_mgr *upload, unsigned min_size, struct pip
 
    /* Check node list for a suitable buffer */
    list_for_each_entry_safe(struct u_upload_buffer_node, node, &upload->node_list, link) {
+      /* Never recycle the currently active node: it is still referenced by
+       * the pending draw/command stream that has not been flushed yet.
+       */
+      if (node == upload->node)
+         continue;
+
       if (node->buffer_size < size)
          continue;
 
@@ -433,12 +463,48 @@ u_upload_data_ref(struct u_upload_mgr *upload,
 void
 u_upload_submit(struct u_upload_mgr *upload)
 {
-   struct pipe_screen *screen = upload->pipe->screen;
+   /* The currently active node has data written during this batch but has
+    * not yet been marked for fencing (that normally happens on the next
+    * u_upload_alloc_buffer). Mark it now so it gets a fresh fence below and
+    * cannot be recycled before the GPU has consumed its contents. Without
+    * this the active node may still carry a stale, already-signaled fence
+    * from a previous cycle and be reused too early, which corrupts in-flight
+    * vertex/index data and shows up as flicker (e.g. under virgl).
+    */
+   if (upload->node)
+      upload->node->bfence = true;
 
    list_for_each_entry_safe(struct u_upload_buffer_node, node, &upload->node_list, link) {
       /* Create fence for the available buffer */
       if (!node->bfence) continue;
+
+      /* For non-persistent mappings we map with PIPE_MAP_FLUSH_EXPLICIT, which
+       * means the driver is only guaranteed to observe the CPU writes to the
+       * mapped range once that range has been explicitly flushed. Unmap the
+       * node here (upload_unmap_internal flushes the written range before it
+       * actually unmaps) so the written data is visible to the GPU before we
+       * create the fence below. For persistent/coherent mappings this is a
+       * no-op and the mapping is intentionally kept around for reuse.
+       */
+      upload_unmap_internal(upload, node, false);
+
+      /* Drop any stale fence before creating a new one to avoid leaking a
+       * reference and to make sure fence_finish reflects this submission.
+       */
+      if (node->fence)
+         upload->pipe->screen->fence_reference(upload->pipe->screen,
+                                               &node->fence, NULL);
+
       upload->pipe->flush(upload->pipe, &node->fence, PIPE_FLUSH_ASYNC);
-      node->bfence = false;
+
+      /* PIPE_FLUSH_ASYNC may legitimately return a NULL fence, for example
+       * when there were no pending commands to flush. A node with bfence
+       * cleared but no fence would be treated as "complete" by
+       * u_upload_alloc_buffer and could be recycled immediately, before the
+       * GPU is actually done with it. Keep bfence set in that case so the node
+       * is retried on the next submit and is never recycled while fenceless.
+       */
+      if (node->fence)
+         node->bfence = false;
    }
 }
