@@ -61,7 +61,10 @@ Options:
   --build-tests           Build all unit tests (disabled by default) and
                           collect the test binaries into install/opt/mesa-tests
                           so they can be deployed and run on the target board
-  --native-path PATH      Root directory of portable native tools
+  --native-path PATH      Native workspace root (default: build_native). Holds
+                          llvm/mesa sources, build caches and installed tools
+                          under <path>/native_tool/{llvm,mesa}. Refreshed in
+                          sync with the source tree before each cross build.
   --help, -h              Show this help message
 EOF
     exit 0
@@ -132,7 +135,7 @@ SDK_PATH="$(dirname "${SDK_ENV_SCRIPT}")"
 
 MESA_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -z "${NATIVE_TOOL_PATH}" ]]; then
-    NATIVE_TOOL_PATH="${MESA_SRC}/build_native/native_tool"
+    NATIVE_TOOL_PATH="${MESA_SRC}/build_native"
 elif [[ "${NATIVE_TOOL_PATH}" != /* ]]; then
     NATIVE_TOOL_PATH="${MESA_SRC}/${NATIVE_TOOL_PATH}"
 fi
@@ -150,18 +153,14 @@ JOBS="${JOBS:-$(nproc)}"
 CROSS_FILE="${MESA_SRC}/aarch64-poky-linux.cross"
 HOST_PKG_CONFIG="/usr/bin/pkg-config"
 
-LLVM_NATIVE_PATH="${NATIVE_TOOL_PATH}/llvm"
-MESA_NATIVE_ROOT="${NATIVE_TOOL_PATH}/mesa"
-MESA_NATIVE_BIN_DIRS="${NATIVE_TOOL_PATH}/mesa/bin"
+NATIVE_OUTPUT_DIR="${NATIVE_TOOL_PATH}/native_tool"
+LLVM_NATIVE_PATH="${NATIVE_OUTPUT_DIR}/llvm"
+MESA_NATIVE_BIN_DIRS="${NATIVE_OUTPUT_DIR}/mesa/bin"
 
-if [[ ! -f "${LLVM_NATIVE_PATH}/bin/llvm-config-target" ]] || \
-   [[ ! -f "${MESA_NATIVE_ROOT}/bin/mesa_clc" ]] || \
-   [[ ! -f "${MESA_NATIVE_ROOT}/bin/vtn_bindgen2" ]] || \
-   [[ ! -f "${MESA_NATIVE_ROOT}/bin/panfrost_compile" ]]; then
-    echo "ERROR: Native tools not found under ${NATIVE_TOOL_PATH}"
+if [[ ! -f "${LLVM_NATIVE_PATH}/bin/llvm-config-target" ]]; then
+    echo "ERROR: Native LLVM not found under ${NATIVE_TOOL_PATH}"
     echo "Expected layout:"
-    echo "  ${NATIVE_TOOL_PATH}/llvm/bin/llvm-config-target"
-    echo "  ${NATIVE_TOOL_PATH}/mesa/bin/{mesa_clc, vtn_bindgen2, panfrost_compile}"
+    echo "  ${NATIVE_OUTPUT_DIR}/llvm/bin/llvm-config-target"
     echo ""
     echo "Run ./fetch_build_native_tool.sh first to build native tools."
     exit 1
@@ -201,6 +200,8 @@ build_cross_mesa() {
     echo "========================================"
     echo "Step 2: Cross-compiling Mesa"
     echo "========================================"
+
+    refresh_native_tools
 
     setup_cross_env
 
@@ -272,6 +273,17 @@ build_cross_mesa() {
 #==============================================================================
 # Setup cross-compilation environment
 #==============================================================================
+
+refresh_native_tools() {
+    echo "========================================"
+    echo "Refreshing Mesa native tools (keeps panfrost_compile in sync with source)"
+    echo "========================================"
+    "${MESA_SRC}/fetch_build_native_tool.sh" \
+        --native-path "${NATIVE_TOOL_PATH}" \
+        --no-fetch \
+        --comp mesa \
+        --jobs "${JOBS}"
+}
 
 setup_cross_env() {
     echo "Setting up cross-compilation environment..."

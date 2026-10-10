@@ -49,39 +49,9 @@ SDK_TARGET_SYSROOT=""
 # Script directory (mesa-imx root)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Native workspace root under mesa-imx/build_native
 NATIVE_ROOT_DIR="${SCRIPT_DIR}/build_native"
-NATIVE_OUTPUT_DIR="${NATIVE_ROOT_DIR}/native_tool"
 
-# LLVM source/build workspace under mesa-imx/build_native/llvm_native
-LLVM_WORK_DIR="${NATIVE_ROOT_DIR}/llvm_native"
-LLVM_SRC_DIR="${LLVM_WORK_DIR}/src"
-LLVM_BUILD_DIR="${LLVM_WORK_DIR}/build"
-LLVM_REPO_DIR="${LLVM_SRC_DIR}/llvm-project"
-SPIRV_TRANSLATOR_SRC="${LLVM_SRC_DIR}/SPIRV-LLVM-Translator"
-SPIRV_TRANSLATOR_BUILD="${LLVM_WORK_DIR}/build_spirv_translator"
-
-# libclc build directory
-LIBCLC_BUILD="${LLVM_WORK_DIR}/build_libclc"
-
-# Destination for the libclc SPIR-V outputs, matching build_mesa_cross.sh
-# staging layout (DESTDIR=${SCRIPT_DIR}/install, prefix=/usr). The cross build
-# then deploys install/usr/* onto the target rootfs.
 CLC_INSTALL_DIR="${SCRIPT_DIR}/install/usr/share/clc"
-
-
-# SPIRV-Tools source and build directories
-SPIRV_TOOLS_SRC="${LLVM_SRC_DIR}/SPIRV-Tools"
-SPIRV_TOOLS_BUILD="${LLVM_WORK_DIR}/build_spirv_tools"
-SPIRV_HEADERS_SRC="${LLVM_SRC_DIR}/SPIRV-Headers"
-
-# Install directory (LLVM, libclc, SPIRV-LLVM-Translator, SPIRV-Tools installed together)
-INSTALL_PREFIX="${NATIVE_OUTPUT_DIR}/llvm"
-
-# Mesa native tools workspace and portable install directory
-MESA_NATIVE_ROOT="${NATIVE_ROOT_DIR}/mesa_native"
-MESA_NATIVE_BUILD_DIR="${MESA_NATIVE_ROOT}/build"
-MESA_NATIVE_INSTALL_DIR="${NATIVE_OUTPUT_DIR}/mesa"
 
 # Parallel jobs
 JOBS="${JOBS:-$(nproc)}"
@@ -139,12 +109,20 @@ Build modifiers:
                               component before building (then build fresh).
                               Without --clean, builds are incremental.
 
-Required:
-  --sdk-target-sysroot PATH   Target sysroot for the cross-compiled LLVM.
-                              LLVM version is auto-detected from its headers.
+Required (only for llvm, spirv-translator, libclc):
+  --sdk-target-sysroot PATH   Target sysroot used to auto-detect the LLVM
+                              version. Not needed for a mesa-only build
+                              (--comp mesa), which uses the already-installed
+                              host LLVM under build_native/native_tool/llvm.
                               e.g. /opt/fsl-imx-.../sysroots/armv8-2a-poky-linux
 
 Other:
+  --native-path PATH          Native workspace root holding the llvm/mesa
+                              sources, build caches and installed tools
+                              (default: build_native). Can live anywhere,
+                              e.g. /opt/aaa. Layout underneath:
+                              <path>/llvm_native, <path>/mesa_native,
+                              <path>/native_tool/{llvm,mesa}.
   --jobs N                    Number of parallel build jobs (default: nproc)
   --help, -h                  Show this help message
 
@@ -186,6 +164,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --jobs)
             JOBS="$2"
+            shift 2
+            ;;
+        --native-path)
+            NATIVE_ROOT_DIR="$2"
             shift 2
             ;;
         --comp)
@@ -256,12 +238,42 @@ clean_build_dir() {
     esac
 }
 
+if [[ "${NATIVE_ROOT_DIR}" != /* ]]; then
+    NATIVE_ROOT_DIR="${SCRIPT_DIR}/${NATIVE_ROOT_DIR}"
+fi
+NATIVE_ROOT_DIR="${NATIVE_ROOT_DIR%/}"
+
+NATIVE_OUTPUT_DIR="${NATIVE_ROOT_DIR}/native_tool"
+
+LLVM_WORK_DIR="${NATIVE_ROOT_DIR}/llvm_native"
+LLVM_SRC_DIR="${LLVM_WORK_DIR}/src"
+LLVM_BUILD_DIR="${LLVM_WORK_DIR}/build"
+LLVM_REPO_DIR="${LLVM_SRC_DIR}/llvm-project"
+SPIRV_TRANSLATOR_SRC="${LLVM_SRC_DIR}/SPIRV-LLVM-Translator"
+SPIRV_TRANSLATOR_BUILD="${LLVM_WORK_DIR}/build_spirv_translator"
+LIBCLC_BUILD="${LLVM_WORK_DIR}/build_libclc"
+SPIRV_TOOLS_SRC="${LLVM_SRC_DIR}/SPIRV-Tools"
+SPIRV_TOOLS_BUILD="${LLVM_WORK_DIR}/build_spirv_tools"
+SPIRV_HEADERS_SRC="${LLVM_SRC_DIR}/SPIRV-Headers"
+
+MESA_NATIVE_ROOT="${NATIVE_ROOT_DIR}/mesa_native"
+MESA_NATIVE_BUILD_DIR="${MESA_NATIVE_ROOT}/build"
+
+INSTALL_PREFIX="${NATIVE_OUTPUT_DIR}/llvm"
+MESA_NATIVE_INSTALL_DIR="${NATIVE_OUTPUT_DIR}/mesa"
+
 #==============================================================================
 # Validate required arguments
 #==============================================================================
 
-if [[ -z "${SDK_TARGET_SYSROOT}" ]]; then
-    echo "ERROR: --sdk-target-sysroot is required."
+NEED_SYSROOT=0
+if component_selected llvm || component_selected spirv-translator || component_selected libclc; then
+    NEED_SYSROOT=1
+fi
+
+if [[ ${NEED_SYSROOT} -eq 1 && -z "${SDK_TARGET_SYSROOT}" ]]; then
+    echo "ERROR: --sdk-target-sysroot is required when building llvm,"
+    echo "       spirv-translator or libclc."
     echo "Use --help for usage information."
     exit 1
 fi
@@ -270,26 +282,35 @@ fi
 # Auto-detect LLVM version from SDK target sysroot
 #==============================================================================
 
-LLVM_CONFIG_DIR="${SDK_TARGET_SYSROOT}/usr/include/llvm/Config"
-if [[ ! -d "${LLVM_CONFIG_DIR}" ]]; then
-    echo "ERROR: Cannot find directory ${LLVM_CONFIG_DIR}"
-    echo "Ensure SDK_TARGET_SYSROOT is correct and LLVM headers are installed."
-    exit 1
+LLVM_VERSION=""
+LLVM_MAJOR=""
+LLVM_TAG=""
+SPIRV_TRANSLATOR_BRANCH=""
+
+if [[ ${NEED_SYSROOT} -eq 1 ]]; then
+    LLVM_CONFIG_DIR="${SDK_TARGET_SYSROOT}/usr/include/llvm/Config"
+    if [[ ! -d "${LLVM_CONFIG_DIR}" ]]; then
+        echo "ERROR: Cannot find directory ${LLVM_CONFIG_DIR}"
+        echo "Ensure SDK_TARGET_SYSROOT is correct and LLVM headers are installed."
+        exit 1
+    fi
+
+    LLVM_VERSION="$(grep -rh '#define LLVM_VERSION_STRING' "${LLVM_CONFIG_DIR}/" 2>/dev/null | head -1 | sed 's/.*"\(.*\)".*/\1/')"
+    if [[ -z "${LLVM_VERSION}" ]]; then
+        echo "ERROR: Failed to find LLVM_VERSION_STRING in any file under ${LLVM_CONFIG_DIR}/"
+        exit 1
+    fi
+
+    LLVM_MAJOR="${LLVM_VERSION%%.*}"
+    LLVM_TAG="llvmorg-${LLVM_VERSION}"
+    SPIRV_TRANSLATOR_BRANCH="llvm_release_${LLVM_MAJOR}0"
+
+    echo "Auto-detected LLVM version: ${LLVM_VERSION} (major: ${LLVM_MAJOR})"
+else
+    echo "No sysroot-dependent component selected; skipping LLVM version detection."
 fi
 
-LLVM_VERSION="$(grep -rh '#define LLVM_VERSION_STRING' "${LLVM_CONFIG_DIR}/" 2>/dev/null | head -1 | sed 's/.*"\(.*\)".*/\1/')"
-if [[ -z "${LLVM_VERSION}" ]]; then
-    echo "ERROR: Failed to find LLVM_VERSION_STRING in any file under ${LLVM_CONFIG_DIR}/"
-    exit 1
-fi
-
-LLVM_MAJOR="${LLVM_VERSION%%.*}"
-LLVM_TAG="llvmorg-${LLVM_VERSION}"
-SPIRV_TRANSLATOR_BRANCH="llvm_release_${LLVM_MAJOR}0"
-
-echo "Auto-detected LLVM version: ${LLVM_VERSION} (major: ${LLVM_MAJOR})"
-
-echo "LLVM ${LLVM_VERSION} + SPIRV-LLVM-Translator Native Build Script"
+echo "${LLVM_VERSION:+LLVM ${LLVM_VERSION} + SPIRV-LLVM-Translator }Native Build Script"
 echo "=========================================="
 echo "SDK_TARGET_SYSROOT:     ${SDK_TARGET_SYSROOT}"
 echo "LLVM_SRC_DIR:           ${LLVM_SRC_DIR}"
@@ -664,6 +685,40 @@ build_mesa_native() {
 
     [[ ${DO_CLEAN} -eq 1 ]] && clean_build_dir mesa
 
+    # A meson build directory records the source tree it was configured from, so
+    # a native workspace shared between several checkouts (e.g. git worktrees)
+    # would silently keep rebuilding the source tree it was first configured
+    # with. That is exactly the panfrost_compile ABI mismatch we want to avoid,
+    # so re-point the build dir at this checkout whenever it differs.
+    #
+    # This runs before the llvm-config wrapper below is written, because
+    # discarding an unusable build dir also discards that wrapper.
+    local configured_src=""
+    if [[ -f "${MESA_NATIVE_BUILD_DIR}/meson-info/meson-info.json" ]]; then
+        configured_src="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["directories"]["source"])' \
+            "${MESA_NATIVE_BUILD_DIR}/meson-info/meson-info.json" 2>/dev/null || true)"
+    fi
+
+    local setup_args=()
+    local do_setup=1
+    if [[ "${configured_src}" == "${SCRIPT_DIR}" ]]; then
+        do_setup=0
+        echo "Native tools already configured for ${SCRIPT_DIR}, skipping meson setup"
+    elif [[ -n "${configured_src}" ]]; then
+        setup_args=(--reconfigure)
+        echo "Native tool build dir was configured for a different source tree:"
+        echo "  old: ${configured_src}"
+        echo "  new: ${SCRIPT_DIR}"
+        echo "Reconfiguring (this rebuilds the native tools from scratch)..."
+    elif [[ -d "${MESA_NATIVE_BUILD_DIR}" ]]; then
+        # Build dir exists but has no usable meson metadata (interrupted
+        # configure). Discard it and configure from scratch.
+        echo "Native tool build dir has no usable meson metadata; reconfiguring from scratch..."
+        rm -rf "${MESA_NATIVE_BUILD_DIR}"
+    else
+        echo "Configuring native tools..."
+    fi
+
     mkdir -p "${MESA_NATIVE_BUILD_DIR}" "${MESA_NATIVE_INSTALL_DIR}/bin"
 
     # Create llvm-config wrapper that handles shared-only LLVM builds
@@ -725,10 +780,9 @@ LLVMCFG_EOF
     echo "LLVM_CONFIG: ${LLVM_CONFIG}"
     echo "LLVM Version: $(${LLVM_CONFIG} --version 2>/dev/null || echo 'not found')"
 
-    if [[ ! -f "${MESA_NATIVE_BUILD_DIR}/build.ninja" ]]; then
-        echo "Configuring native tools..."
+    if [[ ${do_setup} -eq 1 ]]; then
         cd "${SCRIPT_DIR}"
-        meson setup "${MESA_NATIVE_BUILD_DIR}" \
+        meson setup "${setup_args[@]}" "${MESA_NATIVE_BUILD_DIR}" \
             -Dprefix="${MESA_NATIVE_INSTALL_DIR}" \
             -Dmesa-clc=enabled \
             -Dinstall-mesa-clc=true \
@@ -745,8 +799,6 @@ LLVMCFG_EOF
             -Dshared-llvm=enabled \
             -Dprecomp-compiler=auto \
             -Dbuild-tests=false
-    else
-        echo "Native tools already configured, skipping meson setup"
     fi
 
     echo "Building native tools (mesa_clc, vtn_bindgen2, panfrost_compile, bifrost_compiler)..."
