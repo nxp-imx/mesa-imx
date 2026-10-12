@@ -43,7 +43,10 @@ set -e
 # Paths and configuration
 #==============================================================================
 
-# Target sysroot used by llvm-config-target wrapper (required, set via --sdk-target-sysroot).
+# Target sysroot, read ONLY to auto-detect the LLVM version the target ships
+# (set via --sdk-target-sysroot). No path from it ever reaches a build command:
+# the native LLVM is built against this *version*, not against this *tree*.
+# The cross build describes the target sysroot itself, from --sdk-env.
 SDK_TARGET_SYSROOT=""
 
 # Script directory (mesa-imx root)
@@ -110,10 +113,14 @@ Build modifiers:
                               Without --clean, builds are incremental.
 
 Required (only for llvm, spirv-translator, libclc):
-  --sdk-target-sysroot PATH   Target sysroot used to auto-detect the LLVM
-                              version. Not needed for a mesa-only build
-                              (--comp mesa), which uses the already-installed
-                              host LLVM under build_native/native_tool/llvm.
+  --sdk-target-sysroot PATH   Target sysroot, read ONLY to auto-detect which
+                              LLVM version the target ships (from
+                              <PATH>/usr/include/llvm/Config). No path from it
+                              is baked into any output, so any sysroot with the
+                              same LLVM version is equivalent. Not needed for a
+                              mesa-only build (--comp mesa), which uses the
+                              already-installed host LLVM under
+                              <native-path>/native_tool/llvm.
                               e.g. /opt/fsl-imx-.../sysroots/armv8-2a-poky-linux
 
 Other:
@@ -593,47 +600,8 @@ build_libclc() (
 
 
 #==============================================================================
-# Step 6 + 7: llvm-config wrapper and pkg-config files
+# Step 6: pkg-config files
 #==============================================================================
-
-generate_llvm_config_wrapper() {
-    echo "========================================"
-    echo "Finalize: llvm-config wrapper for cross-compilation"
-    echo "========================================"
-
-    local LLVM_VER="${LLVM_VERSION}"
-    local LLVM_PREFIX="${SDK_TARGET_SYSROOT}/usr"
-    local LLVM_CONFIG_WRAPPER="${INSTALL_PREFIX}/bin/llvm-config-target"
-
-    mkdir -p "${INSTALL_PREFIX}/bin"
-    cat > "${LLVM_CONFIG_WRAPPER}" << WRAPPER_EOF
-#!/bin/bash
-# llvm-config wrapper for cross-compilation
-# Target LLVM is aarch64 binary, cannot run on x86_64
-case "\$1" in
-    --version) echo "${LLVM_VER}" ;;
-    --prefix) echo "${LLVM_PREFIX}" ;;
-    --bindir) echo "${LLVM_PREFIX}/bin" ;;
-    --includedir) echo "${LLVM_PREFIX}/include" ;;
-    --libdir) echo "${LLVM_PREFIX}/lib" ;;
-    --cppflags) echo "-I${LLVM_PREFIX}/include -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS" ;;
-    --cflags) echo "-I${LLVM_PREFIX}/include -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS" ;;
-    --cxxflags) echo "-I${LLVM_PREFIX}/include -std=c++17 -fno-exceptions -funwind-tables -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS" ;;
-    --ldflags) echo "-L${LLVM_PREFIX}/lib" ;;
-    --system-libs) echo "-lrt -ldl -lpthread -lm -lz" ;;
-    --libs) echo "-L${LLVM_PREFIX}/lib -lLLVM" ;;
-    --link-static) ;;
-    --shared-mode) echo "shared" ;;
-    --targets-built) echo "AArch64 ARM AMDGPU SPIRV" ;;
-    --components) echo "aarch64 aarch64asmparser aarch64codegen aarch64desc aarch64disassembler aarch64info aarch64utils aggressiveinstcombine all all-targets amdgpu amdgpuasmparser amdgpucodegen amdgpudesc amdgpudisassembler amdgpuinfo amdgputargetmca amdgpuutils analysis arm armasmparser armcodegen armdesc armdisassembler arminfo armutils asmparser asmprinter binaryformat bitreader bitstreamreader bitwriter cfguard cgdata codegen codegentypes core coroutines coverage debuginfocodeview debuginfodwarf debuginfogsym debuginfologicalview debuginfomsf debuginfopdb demangle diff dlltooldriver dwarflinker dwarflinkerclassic dwarflinkerparallel dwp engine executionengine extensions filecheck frontendatomic frontenddirective frontenddriver frontendhlsl frontendoffloading frontendopenacc frontentopenmp fuzzercli fuzzmutate globalisel hipstdpar instcombine instrumentation interfacestub interpreter ipo irreader jitlink libdriver lineeditor linker lto mc mca mcdisassembler mcjit mcparser mirparser native nativecodegen objcarcopts objcopy object objectyaml option orcdebugging orcjit orcshared orctargetprocess passes profiledata remarks runtimedyld scalaropts selectiondag spirv spirvanalysis spirvcodegen spirvdesc spirvinfo support symbolize tablegen target targetparser textapi textapibinaryreader transformutils vectorize windowsdriver windowsmanifest" ;;
-    --has-rtti) echo "YES" ;;
-    --link-shared) ;;
-    *) echo "Unknown option: \$1" >&2; exit 1 ;;
-esac
-WRAPPER_EOF
-    chmod +x "${LLVM_CONFIG_WRAPPER}"
-    echo "Generated llvm-config wrapper: ${LLVM_CONFIG_WRAPPER}"
-}
 
 generate_pkgconfig_files() {
     echo "========================================"
@@ -823,10 +791,9 @@ component_selected spirv-translator && build_spirv_translator
 component_selected spirv-tools      && build_spirv_tools
 component_selected libclc           && build_libclc
 
-# Regenerate the cross-compilation helpers whenever any LLVM-stack component
-# was (re)built, since they describe the just-installed prefix.
+# Regenerate the host pkg-config files whenever any LLVM-stack component was
+# (re)built, since they describe the just-installed native prefix.
 if component_selected llvm || component_selected spirv-translator || component_selected libclc; then
-    generate_llvm_config_wrapper
     generate_pkgconfig_files
 fi
 
