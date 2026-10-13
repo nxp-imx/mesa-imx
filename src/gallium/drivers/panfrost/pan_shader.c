@@ -4,6 +4,7 @@
  * Copyright (C) 2019-2022 Collabora, Ltd.
  * Copyright (C) 2019 Red Hat Inc.
  * Copyright (C) 2018 Alyssa Rosenzweig
+ * Copyright (C) 2026 NXP
  * SPDX-License-Identifier: MIT
  */
 
@@ -62,6 +63,47 @@ lower_load_poly_line_smooth_enabled(nir_builder *b, nir_intrinsic_instr *intrin,
    b->cursor = nir_before_instr(&intrin->instr);
    nir_def_replace(&intrin->def, nir_imm_true(b));
    return true;
+}
+
+static bool
+lower_point_smooth_cb(nir_builder *b, nir_intrinsic_instr *intrin, void *data)
+{
+   if (intrin->intrinsic != nir_intrinsic_store_output)
+      return false;
+
+   int location = nir_intrinsic_io_semantics(intrin).location;
+   if ((location != FRAG_RESULT_COLOR && location < FRAG_RESULT_DATA0) ||
+       nir_intrinsic_src_type(intrin) != nir_type_float32)
+      return false;
+
+   assert(intrin->num_components == 4);
+
+   b->cursor = nir_before_instr(&intrin->instr);
+
+   nir_def *coord = nir_load_point_coord(b);
+   nir_def *delta = nir_fsub(b, coord, nir_imm_vec2(b, 0.5f, 0.5f));
+   nir_def *dist = nir_fsqrt(b, nir_fdot2(b, delta, delta));
+   nir_def *half_px = nir_fmul_imm(b,
+                         nir_fabs(b, nir_ddx(b, nir_channel(b, coord, 0))),
+                         0.5f);
+   /* coverage = sat(0.5 + half_px - dist); no discard to keep can_discard=false
+    * (avoids zs_update_operation=LATE / stencil corruption on Valhall). */
+   nir_def *coverage = nir_fsat(b,
+      nir_fsub(b, nir_fadd(b, nir_imm_float(b, 0.5f), half_px), dist));
+
+   nir_def *one = nir_imm_float(b, 1.0f);
+   nir_def *new_val = nir_fmul(b, nir_vec4(b, one, one, one, coverage),
+                               intrin->src[0].ssa);
+   nir_src_rewrite(&intrin->src[0], new_val);
+   return true;
+}
+
+static bool
+pan_nir_lower_point_smooth(nir_shader *shader)
+{
+   assert(shader->info.stage == MESA_SHADER_FRAGMENT);
+   return nir_shader_intrinsics_pass(shader, lower_point_smooth_cb,
+                                     nir_metadata_none, NULL);
 }
 
 /* From the OpenGL 4.6 spec 14.3.1:
@@ -163,6 +205,12 @@ panfrost_shader_compile(struct panfrost_screen *screen, const nir_shader *ir,
          NIR_PASS(_, s, nir_lower_alu);
       }
 
+      if (key->fs.point_smooth) {
+         NIR_PASS(_, s, pan_nir_lower_point_smooth);
+         NIR_PASS(_, s, pan_nir_lower_var_special_pan);
+         NIR_PASS(_, s, nir_lower_alu);
+      }
+
       NIR_PASS(_, s, nir_shader_intrinsics_pass,
                lower_sample_mask_writes, nir_metadata_control_flow, NULL);
 
@@ -214,6 +262,15 @@ panfrost_shader_compile(struct panfrost_screen *screen, const nir_shader *ir,
 
    out->binary = UTIL_DYNARRAY_INIT;
    screen->vtbl.compile_shader(s, &inputs, &out->binary, &out->info);
+
+   /* Software point AA (pan_nir_lower_point_smooth) reads gl_PointCoord
+    * via nir_load_point_coord, which is lowered by pan_nir_lower_var_special_pan
+    * to load_var_special_pan before the compiler sees it.  The compiler
+    * therefore does not set reads_point_coord automatically; force it here
+    * so the point-coord varying buffer is allocated.
+    */
+   if (key->fs.point_smooth && s->info.stage == MESA_SHADER_FRAGMENT)
+      out->info.fs.reads_point_coord = true;
 
    /* Report stats only if we really got the shader compiled */
    if (out->binary.size > 0) {
@@ -331,6 +388,15 @@ panfrost_build_fs_key(struct panfrost_context *ctx,
 
       if (u_reduced_prim(ctx->active_prim) == MESA_PRIM_LINES)
          key->line_smooth = rast->line_smooth;
+
+      /* Software point AA via NIR lowering for single-sample framebuffers.
+       * For native MSAA RTs (nr_samples > 1) the hardware handles AA via
+       * multisample rasterization instead.
+       */
+      if (u_reduced_prim(ctx->active_prim) == MESA_PRIM_POINTS &&
+          rast->point_smooth &&
+          util_framebuffer_get_num_samples(&ctx->pipe_framebuffer) <= 1)
+         key->point_smooth = true;
    }
 
    if (!key->clip_plane_enable)

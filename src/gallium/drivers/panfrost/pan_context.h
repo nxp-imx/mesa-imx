@@ -366,6 +366,9 @@ struct panfrost_fs_key {
 
    bool line_smooth;
 
+   /* Software point anti-aliasing via NIR lowering for single-sample RTs */
+   bool point_smooth;
+
    /* The VS varying layout determines how the FS is compiled (LD_VAR vs
     * LD_VAR_BUF and byte offsets). Include the full layout in the key so
     * the disk cache and in-memory variant cache correctly distinguish FS
