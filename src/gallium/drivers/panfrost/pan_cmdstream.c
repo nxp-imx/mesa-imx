@@ -689,6 +689,15 @@ panfrost_emit_frag_shader(struct panfrost_context *ctx,
       rsd.opaque[8] |= (1u << 16); // multisample_enable = 1
    }
 
+   /* For single-sample FBs, point_smooth is handled via NIR lowering;
+    * only force multisample_enable for multi-sample FBs.  Setting it on
+    * a single-sample FB with stencil causes incorrect stencil readback. */
+   if (u_reduced_prim(ctx->active_prim) == MESA_PRIM_POINTS &&
+       rast->base.point_smooth &&
+       util_framebuffer_get_num_samples(&ctx->batch->key) > 1) {
+      rsd.opaque[8] |= (1u << 16); // multisample_enable = 1
+   }
+
    /* Word 10, 11 Stencil Front and Back */
    rsd.opaque[10] |= zsa->stencil_front.opaque[0];
    rsd.opaque[11] |= zsa->stencil_back.opaque[0];

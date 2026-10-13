@@ -2,6 +2,7 @@
  * Copyright (C) 2018 Alyssa Rosenzweig
  * Copyright (C) 2020 Collabora Ltd.
  * Copyright © 2017 Intel Corporation
+ * Copyright (C) 2026 NXP
  * SPDX-License-Identifier: MIT
  */
 
@@ -585,6 +586,10 @@ jm_emit_tiler_draw(struct mali_draw_packed *out, struct panfrost_batch *batch,
       cfg.depth_stencil = batch->depth_stencil;
 
       if (prim == MESA_PRIM_LINES && rast->line_smooth)
+         cfg.flags_0.multisample_enable = true;
+
+      if (prim == MESA_PRIM_POINTS && rast->point_smooth &&
+          util_framebuffer_get_num_samples(&ctx->pipe_framebuffer) > 1)
          cfg.flags_0.multisample_enable = true;
 
       if (fs_required) {
