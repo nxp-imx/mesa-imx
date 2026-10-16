@@ -784,6 +784,8 @@ panfrost_init_screen_caps(struct panfrost_screen *screen)
 
    /* Must be at least 64 for correct behaviour */
    caps->texture_buffer_offset_alignment = 64;
+   caps->linear_image_pitch_alignment = dev->arch >= 9 ? 64 : 0;
+   caps->linear_image_base_address_alignment = dev->arch >= 9 ? 64 : 0;
 
    caps->query_time_elapsed = caps->query_timestamp =
       dev->kmod.dev->props.gpu_can_query_timestamp &&
