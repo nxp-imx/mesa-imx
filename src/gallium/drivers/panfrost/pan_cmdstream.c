@@ -1022,6 +1022,73 @@ panfrost_emit_vertex_data(struct panfrost_batch *batch)
 static void panfrost_update_sampler_view(struct panfrost_sampler_view *view,
                                          struct pipe_context *pctx);
 
+static void
+panfrost_setup_tex2d_from_buf(struct pan_image *image,
+                              struct pan_image_plane *plane,
+                              struct pan_image_view *iview,
+                              const struct panfrost_resource *prsrc,
+                              enum pipe_format format,
+                              const struct pipe_tex2d_from_buf *t2d)
+{
+   unsigned blocksize = util_format_get_blocksize(format);
+   uint64_t base = prsrc->plane.base + (uint64_t)t2d->offset * blocksize;
+   uint32_t row_stride_B = (uint32_t)t2d->row_stride * blocksize;
+   uint64_t size_B = (uint64_t)row_stride_B * t2d->height;
+
+   *image = (struct pan_image){
+      .mod_handler = GENX(pan_mod_get_handler)(DRM_FORMAT_MOD_LINEAR),
+      .props = {
+         .modifier = DRM_FORMAT_MOD_LINEAR,
+         .format = format,
+         .extent_px = {
+            .width = t2d->width,
+            .height = t2d->height,
+            .depth = 1,
+         },
+         .nr_samples = 1,
+         .dim = MALI_TEXTURE_DIMENSION_2D,
+         .nr_slices = 1,
+         .array_size = 1,
+      },
+   };
+
+   *plane = (struct pan_image_plane){
+      .base = base,
+      .layout = {
+         .slices[0] = {
+            .offset_B = 0,
+            .size_B = size_B,
+            .tiled_or_linear = {
+               .row_stride_B = row_stride_B,
+               .surface_stride_B = size_B,
+            },
+         },
+         .data_size_B = size_B,
+         .array_stride_B = size_B,
+      },
+   };
+   image->planes[0] = plane;
+
+   *iview = (struct pan_image_view){
+      .format = format,
+      .dim = MALI_TEXTURE_DIMENSION_2D,
+      .first_level = 0,
+      .last_level = 0,
+      .first_layer_or_z_slice = 0,
+      .last_layer_or_z_slice = 0,
+      .swizzle = {
+         PIPE_SWIZZLE_X,
+         PIPE_SWIZZLE_Y,
+         PIPE_SWIZZLE_Z,
+         PIPE_SWIZZLE_W,
+      },
+      .planes[0] = {
+         .image = image,
+         .plane_idx = 0,
+      },
+   };
+}
+
 static uint64_t
 panfrost_emit_images(struct panfrost_batch *batch, mesa_shader_stage stage)
 {
@@ -1038,6 +1105,31 @@ panfrost_emit_images(struct panfrost_batch *batch, mesa_shader_stage stage)
 
       if (!(ctx->image_mask[stage] & BITFIELD_BIT(i))) {
          memset(&out[i], 0, sizeof(out[i]));
+         continue;
+      }
+
+      if (image->resource->target == PIPE_BUFFER &&
+          (image->access & PIPE_IMAGE_ACCESS_TEX2D_FROM_BUFFER)) {
+         struct panfrost_resource *prsrc = pan_resource(image->resource);
+         struct pan_image t2d_image;
+         struct pan_image_plane t2d_plane;
+         struct pan_image_view iview;
+
+         panfrost_setup_tex2d_from_buf(&t2d_image, &t2d_plane, &iview, prsrc,
+                                       image->format,
+                                       &image->u.tex2d_from_buf);
+
+         unsigned size = GENX(pan_texture_estimate_payload_size)(&iview);
+         struct pan_ptr payload =
+            pan_pool_alloc_aligned(&batch->pool.base, size, 64);
+
+         if (!payload.cpu) {
+            memset(&out[i], 0, sizeof(out[i]));
+            return 0;
+         }
+
+         GENX(pan_storage_texture_emit)(&iview, &out[i], &payload);
+         panfrost_track_image_access(batch, stage, image);
          continue;
       }
 
@@ -1133,6 +1225,13 @@ panfrost_upload_txs_sysval(struct panfrost_batch *batch,
    assert(dim);
 
    if (tex->target == PIPE_BUFFER) {
+      if (tex->is_tex2d_from_buf) {
+         assert(dim == 2);
+         uniform->i[0] = tex->u.tex2d_from_buf.width;
+         uniform->i[1] = tex->u.tex2d_from_buf.height;
+         return;
+      }
+
       assert(dim == 1);
       unsigned buf_size = tex->u.buf.size / util_format_get_blocksize(tex->format);
       uniform->i[0] =
@@ -1197,6 +1296,13 @@ panfrost_upload_image_size_sysval(struct panfrost_batch *batch,
    struct pipe_image_view *image = &ctx->images[st][idx];
 
    if (image->resource->target == PIPE_BUFFER) {
+      if (image->access & PIPE_IMAGE_ACCESS_TEX2D_FROM_BUFFER) {
+         assert(dim == 2);
+         uniform->i[0] = image->u.tex2d_from_buf.width;
+         uniform->i[1] = image->u.tex2d_from_buf.height;
+         return;
+      }
+
       unsigned blocksize = util_format_get_blocksize(image->format);
       uniform->i[0] = image->u.buf.size / blocksize;
       return;
@@ -1793,6 +1899,31 @@ panfrost_create_sampler_view_bo(struct panfrost_sampler_view *so,
 
    enum mali_texture_dimension type =
       panfrost_translate_texture_dimension(so->base.target);
+
+#if PAN_ARCH >= 9
+   if (so->base.target == PIPE_BUFFER && so->base.is_tex2d_from_buf) {
+      struct pan_image t2d_image;
+      struct pan_image_plane t2d_plane;
+      struct pan_image_view iview;
+
+      panfrost_setup_tex2d_from_buf(&t2d_image, &t2d_plane, &iview, prsrc,
+                                    format, &so->base.u.tex2d_from_buf);
+
+      unsigned size = GENX(pan_texture_estimate_payload_size)(&iview);
+      struct panfrost_pool *pool = so->pool ?: &ctx->descs;
+      struct pan_ptr payload = pan_pool_alloc_aligned(&pool->base, size, 64);
+
+      if (!payload.cpu) {
+         mesa_loge("panfrost_create_sampler_view_bo failed");
+         return;
+      }
+
+      so->state = panfrost_pool_take_ref(pool, payload.gpu);
+      GENX(pan_sampled_texture_emit)(&iview, &so->bifrost_tex_descriptor,
+                                     &payload);
+      return;
+   }
+#endif
 
    if (so->base.target == PIPE_BUFFER) {
 #if PAN_ARCH >= 9
