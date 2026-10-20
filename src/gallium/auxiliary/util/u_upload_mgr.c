@@ -463,6 +463,16 @@ u_upload_data_ref(struct u_upload_mgr *upload,
 void
 u_upload_submit(struct u_upload_mgr *upload)
 {
+   /* Persistent/coherent mapping drivers (e.g. panfrost) do not need the
+    * bfence/fence recycling machinery: the GPU always observes CPU writes
+    * and buffer safety is guaranteed by implicit driver synchronization.
+    * u_upload_submit is called per-draw via u_vbuf_draw_vbo; without this
+    * early return the unconditional bfence=true below would trigger
+    * pipe->flush on every draw, causing a significant performance regression.
+    */
+   if (upload->map_persistent)
+      return;
+
    /* The currently active node has data written during this batch but has
     * not yet been marked for fencing (that normally happens on the next
     * u_upload_alloc_buffer). Mark it now so it gets a fresh fence below and
