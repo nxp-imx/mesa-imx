@@ -1749,8 +1749,10 @@ get_fb_descs(struct panvk_cmd_buffer *cmdbuf)
 #elif PAN_ARCH >= 11
    const bool has_crc_patch = render_needs_crc_patch(cmdbuf);
 #endif
-   const bool copy_fbds =
-      simul_use && (cmdbuf->state.gfx.render.tiler || has_crc_patch);
+    /* Tiler OOM replaces the regular FBD with the last IR descriptor. Keep
+    * the recorded descriptors intact and copy them before every execution
+    * that uses tiling. */
+   const bool copy_fbds = cmdbuf->state.gfx.render.tiler || (simul_use && has_crc_patch);
    const bool has_zs_crc_ext = render_needs_zs_crc_ext(cmdbuf);
    struct pan_ptr fbds = cmdbuf->state.gfx.render.fbds;
    uint32_t fbd_flags = 0;
@@ -1900,6 +1902,14 @@ get_fb_descs(struct panvk_cmd_buffer *cmdbuf)
    cs_wait_slot(b, SB_ID(LS));
 
    if (copy_fbds) {
+      struct pan_ptr private_fbds = {0};
+      if (!simul_use) {
+         private_fbds =
+            panvk_cmd_alloc_dev_mem(cmdbuf, desc, fbds_sz, fbds_alignment);
+         if (!private_fbds.gpu)
+            return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+      }
+
       struct cs_index cur_tiler = cs_reg64(b, PANVK_CS_REG_TILER_DESC_PTR);
       struct cs_index dst_fbd_ptr = cs_sr_reg64(b, FRAGMENT, FBD_POINTER);
       struct cs_index fbd_idx = cs_reg32(b, 60);
@@ -1909,11 +1919,16 @@ get_fb_descs(struct panvk_cmd_buffer *cmdbuf)
                                        MAX_LAYERS_PER_TILER_DESC);
 
       cs_update_frag_ctx(b) {
-         cs_load64_to(b, cur_tiler, cs_subqueue_ctx_reg(b),
-                      offsetof(struct panvk_cs_subqueue_context,
-                               render.desc_ringbuf.ptr));
-         cs_add_imm64(b, dst_fbd_ptr, cur_tiler,
-                      pan_size(TILER_CONTEXT) * td_count);
+         if (simul_use) {
+            cs_load64_to(b, cur_tiler, cs_subqueue_ctx_reg(b),
+                         offsetof(struct panvk_cs_subqueue_context,
+                                  render.desc_ringbuf.ptr));
+            cs_add_imm64(b, dst_fbd_ptr, cur_tiler,
+                         pan_size(TILER_CONTEXT) * td_count);
+         } else {
+            cs_move64_to(b, cur_tiler, render->tiler);
+            cs_move64_to(b, dst_fbd_ptr, private_fbds.gpu);
+         }
       }
 
       cs_move64_to(b, src_fbd_ptr, fbds.gpu);
@@ -2020,19 +2035,24 @@ get_fb_descs(struct panvk_cmd_buffer *cmdbuf)
       }
 
       cs_update_frag_ctx(b) {
-         uint32_t full_td_count =
-            cmdbuf->state.gfx.render.layer_count / MAX_LAYERS_PER_TILER_DESC;
+         if (simul_use) {
+            uint32_t full_td_count =
+               cmdbuf->state.gfx.render.layer_count / MAX_LAYERS_PER_TILER_DESC;
 
-         /* If the last tiler descriptor is not full, cur_tiler points to the
-          * last tiler descriptor, not the FBD that follows. */
-         if (full_td_count < td_count)
-            cs_add_imm64(b, dst_fbd_ptr, cur_tiler,
-                         fbd_flags + pan_size(TILER_CONTEXT));
-         else
-            cs_add_imm64(b, dst_fbd_ptr, cur_tiler, fbd_flags);
+            /* If the last tiler descriptor is not full, cur_tiler points to the
+             * last tiler descriptor, not the FBD that follows. */
+            if (full_td_count < td_count)
+               cs_add_imm64(b, dst_fbd_ptr, cur_tiler,
+                            fbd_flags + pan_size(TILER_CONTEXT));
+            else
+               cs_add_imm64(b, dst_fbd_ptr, cur_tiler, fbd_flags);
 
-         cs_add_imm64(b, cur_tiler, cur_tiler,
-                      -(full_td_count * pan_size(TILER_CONTEXT)));
+            cs_add_imm64(b, cur_tiler, cur_tiler,
+                         -(full_td_count * pan_size(TILER_CONTEXT)));
+         } else {
+            cs_move64_to(b, dst_fbd_ptr, private_fbds.gpu | fbd_flags);
+            cs_move64_to(b, cur_tiler, render->tiler);
+         }
       }
    } else {
       if (has_crc_patch) {
