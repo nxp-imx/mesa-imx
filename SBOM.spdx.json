@@ -1,0 +1,216 @@
+{
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "spdxVersion": "SPDX-2.3",
+  "creationInfo": {
+    "created": "2026-11-16T03:10:17Z",
+    "creators": [
+      "Organization: NXP"
+    ],
+    "licenseListVersion": "3.28"
+  },
+  "name": "mesa-lf-6.18.54-2.2.0",
+  "dataLicense": "CC0-1.0",
+  "hasExtractedLicensingInfos": [
+    {
+      "name": "Apache License 2.0 with Exceptions",
+      "licenseId": "LicenseRef-c9bdcbe3-de95-46a0-9fd9-9be02f4ef8c4",
+      "extractedText": "NONE"
+    }
+  ],
+  "documentNamespace": "https://nxp.com/spdx/d3e53685-fe01-42f9-9985-7f13a77358e7",
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-package-d3e53685-fe01-42f9-9985-7f13a77358e7",
+      "name": "mesa",
+      "versionInfo": "lf-6.18.54-2.2.0",
+      "licenseConcluded": "(MIT)",
+      "licenseDeclared": "(MIT)",
+      "downloadLocation": "https://github.com/nxp-imx/mesa-imx -b lf-6.18.54-2.2.0",
+      "originator": "Organization: NXP",
+      "supplier": "NOASSERTION",
+      "externalRefs": [],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-ba7098ae-39f1-449f-bf0f-4f88484c8078",
+      "name": "Android",
+      "versionInfo": "android-17.0.0_r1",
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "homepage": "http://www.android.com",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: Android",
+      "supplier": "NOASSERTION",
+      "externalRefs": [],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-dfaf20f5-65f0-443c-9386-6ff2fbc045a9",
+      "name": "blake3",
+      "versionInfo": "1.8.2",
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "(Apache-2.0 OR CC0-1.0 OR LicenseRef-c9bdcbe3-de95-46a0-9fd9-9be02f4ef8c4)",
+      "homepage": "https://github.com/BLAKE3-team/BLAKE3",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: ubuntu",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "e5146de3-ea8e-415b-b1c6-4be58f6a0a2e",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/ubuntu/rust-blake3@1.8.2-1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-9a79cab4-f733-439a-8e82-69cedfb1f5ec",
+      "name": "Cyan4973/xxHash",
+      "versionInfo": "v0.8.3",
+      "licenseConcluded": "BSD-2-Clause",
+      "licenseDeclared": "BSD-2-Clause",
+      "homepage": "https://cyan4973.github.io/xxHash",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: debian",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "fdb26b2d-f3db-438b-835a-fd333ff44b7f",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libxxhash-dev@0.8.3-2%2Bb2?arch=ppc64el",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-b4906164-c6bd-44eb-9c66-1a62ea74b88f",
+      "name": "egl-wayland",
+      "versionInfo": "1.1.10",
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "homepage": "https://github.com/NVIDIA",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: debian",
+      "supplier": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "OTHER",
+          "referenceLocator": "fdd67c49-89d0-4654-82ba-e47d1667d46b",
+          "referenceType": "BlackDuck-ComponentOrigin"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libnvidia-egl-wayland-dev@1.1.10-1?arch=mips64el&epoch=1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-8fb46932-d826-42bc-989a-fcd9c17f55c6",
+      "name": "Khronos Group - OpenCL",
+      "versionInfo": "3.0",
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: Khronos Group - OpenCL",
+      "supplier": "NOASSERTION",
+      "externalRefs": [],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-b3048ec8-4c9b-4894-93ec-2d1df6d546af",
+      "name": "Khronos Group - OpenGL ES",
+      "versionInfo": "3.0",
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: Khronos Group - OpenGL ES",
+      "supplier": "NOASSERTION",
+      "externalRefs": [],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-8487e106-f955-4a1a-bcbb-66c163129738",
+      "name": "Khronos Group - Vulkan",
+      "versionInfo": "1.4",
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: Khronos Group - Vulkan",
+      "supplier": "NOASSERTION",
+      "externalRefs": [],
+      "filesAnalyzed": false
+    },
+    {
+      "SPDXID": "SPDXRef-package-63ffe7cb-53f5-4327-b8fd-f26a0d31188b",
+      "name": "Mesa",
+      "versionInfo": "26.2.5",
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "(BSL-1.0 AND MIT AND SGI-B-2.0)",
+      "homepage": "https://mesa3d.org/",
+      "downloadLocation": "NOASSERTION",
+      "originator": "Organization: Mesa",
+      "supplier": "NOASSERTION",
+      "externalRefs": [],
+      "filesAnalyzed": false
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-package-d3e53685-fe01-42f9-9985-7f13a77358e7"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-d3e53685-fe01-42f9-9985-7f13a77358e7",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-package-63ffe7cb-53f5-4327-b8fd-f26a0d31188b"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-d3e53685-fe01-42f9-9985-7f13a77358e7",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-package-8487e106-f955-4a1a-bcbb-66c163129738"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-d3e53685-fe01-42f9-9985-7f13a77358e7",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-package-8fb46932-d826-42bc-989a-fcd9c17f55c6"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-d3e53685-fe01-42f9-9985-7f13a77358e7",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-package-9a79cab4-f733-439a-8e82-69cedfb1f5ec"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-d3e53685-fe01-42f9-9985-7f13a77358e7",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-package-b3048ec8-4c9b-4894-93ec-2d1df6d546af"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-d3e53685-fe01-42f9-9985-7f13a77358e7",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-package-b4906164-c6bd-44eb-9c66-1a62ea74b88f"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-d3e53685-fe01-42f9-9985-7f13a77358e7",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-package-ba7098ae-39f1-449f-bf0f-4f88484c8078"
+    },
+    {
+      "spdxElementId": "SPDXRef-package-d3e53685-fe01-42f9-9985-7f13a77358e7",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-package-dfaf20f5-65f0-443c-9386-6ff2fbc045a9"
+    }
+  ]
+}
